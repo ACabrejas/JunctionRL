@@ -34,6 +34,9 @@ def _fixture(duration, seed, episodes):
                 row = _measure(path, scenario, profile, duration, seed, episodes)
                 row["episode_digests"] = [sha256(file.read_bytes()).hexdigest()
                                           for file in sorted(path.glob("*.episode"))]
+                if profile != "baseline":
+                    metadata = json.loads((path / "manifest.json").read_bytes())["metadata"]
+                    row["git_revision_recorded"] = metadata.get("source") is not None
                 profiles[profile] = row
             rows[scenario] = {"first_reset_seconds": startup, "profiles": profiles}
     return {"runtime": runtime(), "scenarios": rows}
@@ -61,6 +64,8 @@ def _timings(before, after):
         for profile in first["profiles"]:
             left, right = ([trial["scenarios"][scenario]["profiles"][profile] for trial in side]
                            for side in (before, after))
+            if len({row.get("git_revision_recorded") for row in left + right}) > 1:
+                raise RuntimeError("Unequal Git provenance overhead. Compare two archives or two checkouts.")
             for key in ("simulated_seconds", "transitions", "episode_digests"):
                 if any(row[key] != left[0][key] for row in left + right):
                     raise RuntimeError(f"Different {key} in {scenario}/{profile}")
@@ -87,8 +92,9 @@ def main():
     if not (1 <= args.duration <= 900 and 1 <= args.episodes <= 12 and 1 <= args.repeats <= 7
             and 0 <= args.seed <= 2**31 - args.episodes):
         parser.error("Choose a bounded workload and valid consecutive traffic seeds.")
-    if os.name == "nt" and os.environ.get("RL_TSC_BACKEND", "libsumo") != "libsumo":
-        parser.error("The Windows benchmark uses in-process libsumo.")
+    backend = os.environ.get("RL_TSC_BACKEND", "libsumo" if os.name == "nt" else "traci")
+    if backend not in ("libsumo", "traci"):
+        parser.error("Set RL_TSC_BACKEND to libsumo or traci.")
 
     if args.fixture:
         result = _fixture(args.duration, args.seed, args.episodes)
@@ -108,7 +114,10 @@ def main():
             for label in order:
                 env = dict(os.environ, PYTHONPATH=str(sources[label].resolve()), PYTHONDONTWRITEBYTECODE="1")
                 text = subprocess.run(command, env=env, check=True, capture_output=True, text=True, timeout=120)
-                trials[label].append(json.loads(text.stdout))
+                trial = json.loads(text.stdout)
+                if trial["runtime"]["sumo_backend"] != backend:
+                    raise RuntimeError(f"Unexpected SUMO backend in {label} trial")
+                trials[label].append(trial)
         if any(_source_digest(source) != digests[label] for label, source in sources.items()):
             raise RuntimeError("A source tree changed while the comparison ran.")
         result = dict(duration_s=args.duration, seed=args.seed, episodes=args.episodes,

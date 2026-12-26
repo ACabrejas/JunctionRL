@@ -62,8 +62,25 @@ JSON sweeps use the core sweep planner, including its count-based seed allocatio
 
 - Inspect `plan.json` for the package version, required extra, worker count, input digest and resolved settings. Confirm the expected tasks and resources. Keep `run.sh`, `plan.json` and the selected `config.yaml` or `sweep.json` together with unchanged UTF-8 bytes and LF endings. Regenerate the bundle for scientific changes.
 - Review scripts before execution. Their SHA-256 checks detect accidental changes to the plan and input. They cannot authenticate a script from another person. Use trusted inputs and pinned software. Keep passwords, keys and tokens out of all bundle files.
-- The worker checks package version, resolved settings, seeds and a fresh output path before it starts. The recipes require CPU settings. The exporter cannot verify scheduler policy, memory sufficiency, model convergence, dependencies, or all simulator-specific settings. Linux sweeps use headless TraCI. These recipes do not provide Windows-only replay or counterfactual generation.
+- The worker checks package version, resolved settings, seeds and a fresh output path before it starts. The recipes require CPU settings. The exporter cannot verify scheduler policy, memory sufficiency, model convergence, dependencies, or all simulator-specific settings. Linux sweeps default to headless TraCI. These recipes do not provide Windows-only replay or counterfactual generation.
 - The templates request a 15-minute Batch task timeout or a 15-minute Slurm allocation. Allow for staging and final copies. Provisioning, teardown and retained storage can extend beyond the Batch timeout. If spending is prohibited, stop at local preview.
+
+## Check the worker backend
+
+The worker environment determines how SUMO starts. Exporting a plan on Windows does not carry your local `RL_TSC_BACKEND` into a Linux job. Keep the supplied TraCI defaults for the following workflows.
+
+| Where the job runs | What selects the backend |
+| --- | --- |
+| Docker | The supplied CPU image sets `RL_TSC_BACKEND=traci`. The container verification example checks for `traci` in the training manifest. |
+| Google Cloud Batch | The generated task sets thread limits and a run ID. It leaves backend selection to the image. Check the exact image digest and its environment before approval. |
+| Slurm | The supplied script uses `env -i` for the workload. Exporting a variable in the submission shell will not override the Linux default. Review any custom environment with the cluster operator. |
+| Colab | The optional [notebook workflow](cloud.md#prepare-the-optional-colab-workflow) explicitly passes `traci` to the training subprocess. Leave installation and execution disabled for offline review. |
+
+For a separate Linux headless trial, follow the [libsumo installation check](install.md#optional-headless-libsumo-on-linux) on the intended worker. Installing the wheel alone leaves TraCI selected. A custom image or scheduler script must supply both the compatible library and `RL_TSC_BACKEND=libsumo` to the workload. Test it separately with one active simulation per process. Keep the original reviewed files intact and obtain fresh approval for a changed deployment. Verified replay and branching remain Windows-only.
+
+For training, retain `manifest.json` with the plan and worker environment. Check `runtime.sumo_backend`, `runtime.python`, `runtime.platform` and `runtime.packages` against the intended setup. Record the source revision, image digest or environment lock, worker count and scheduler ID separately. Check the environment again on resume. Compare timing and results on the same scenario, demand, seeds, controller and recording profile before drawing conclusions across hosts.
+
+Hosted Colab remains unverified. [Runtime availability and lifetime vary](https://research.google.com/colaboratory/faq.html). Use short, authorised CPU checks with synthetic inputs and preserve completed results outside temporary storage before disconnecting. The Batch spending controls do not govern Colab or direct scheduler use.
 
 ## Google Cloud Batch
 

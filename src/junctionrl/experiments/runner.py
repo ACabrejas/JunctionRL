@@ -29,7 +29,8 @@ from .storage import (
     SCHEMA_VERSION, latest_checkpoint, load_replay, lock_run, manifest, policy_directory, read_json,
     retained_checkpoints, runtime, save_checkpoint, source_revision, validate_measurements, write_json,
 )
-from .traffic import baseline_metrics, decision_bound, learned_metrics, make_environment
+from .traffic import _environment as make_environment
+from .traffic import baseline_metrics, decision_bound, learned_metrics
 
 
 class SeededEpisodes(gym.Wrapper):

@@ -263,9 +263,9 @@ if "queue_mean" in data.available_rewards():
 
 | Area | Status | Scope & boundaries |
 | --- | --- | --- |
-| **SUMO 1.29.0 headless** (workbench, YAML runner, presets, baselines, rewards, offline audit) | **Supported** | Tested on **Windows** (`libsumo`) and **Linux** (`traci`), Python 3.10+ (3.11 reference); macOS unverified. Interactive SUMO-GUI playback is **Experimental**. |
+| **SUMO 1.29.0 headless** (workbench, YAML runner, presets, baselines, rewards, offline audit) | **Supported** | Verified on **Windows** with `libsumo` in 0.6.1. **Linux** `traci` support rests on historical releases with no 0.6.1 Linux, Docker, or remote checks. Optional Linux `libsumo` requires compatible wheels and explicit `RL_TSC_BACKEND` with no silent auto-switch. macOS is unverified, and `--gui` forces `traci` as **Experimental**. |
 | **External-agent study interface & manual Notebook** ([study](docs/study.md), [notebook](docs/research.md)) | **Supported (local)** | Shared presets, `POST /study/preview`, explicit approval, local queue, live vs. committed progress, verified results, and Workbench inspection on Windows; release-specific acceptance outcomes are published in each release's notes. |
-| **Serial & parallel benchmarks** ([performance](docs/performance.md)) | **Measured limits** | Controlled 5-pair Windows serial benchmarks on `five_leg` showed comparable throughput to 0.3.0 (median wall-time ratio `0.993`, range `0.903–1.048`; replay `0.975`, `0.943–1.070`; no 10× speedup established). Bounded 1- vs. 2-worker parallel checks (`11.28 s` vs. `15.33 s` including cold start on 5 × 360 s episodes) verified isolation and ordering without establishing a throughput gain. |
+| **Measured timings & limits** ([performance](docs/performance.md)) | **Measured limits** | On Windows 3,600 s Queue runs with matched archives and identical episode hashes, `five_leg` arterial research collection with writes moved from 21.024 to 5.966 s on `traci`, and congested `protected_cross` internal `queue_pln` without recording moved from 2.997 to 1.747 s on `libsumo`. These figures do not generalise to PPO, other workloads, or other platforms. See [docs/performance.md](docs/performance.md) for full tables and limits. |
 | **Online & offline RL** | **Supported / Experimental** | `ppo`, `a2c`, and `dqn` have end-to-end verified workflows; the other 10 online methods and 6 CPU offline batch methods are **Experimental** (fixture-verified). |
 | **Counterfactual replay & branching** | **Experimental** | Qualified on Windows + `libsumo 1.29.0`, cars-only, zero pedestrians, 5 generated junctions, default timing clock & unmodified stages, `queue_integral`/`queue_sum` reward. |
 | **Google Cloud Batch, Slurm & cloud spending controls** ([budget](docs/cloud-budget.md), [deploy](docs/deployment.md)) | **Offline & spending gates verified · Live experimental** | Offline ZIP export, `--batch-preview`, **Allow cloud spending** / per-investigation caps, and versioned import verification are verified using simulated provider responses. Live Batch controls remain **Experimental** (`BatchOperator` verified on a synthetic `europe-west2` collection job; browser submission tested with simulated responses; remote training and live Slurm unverified). |
@@ -300,7 +300,7 @@ JunctionRL began from doctoral research on traffic signal control and is maintai
 @software{cabrejas_egea_junctionrl,
   author  = {Cabrejas Egea, Alvaro},
   title   = {JunctionRL},
-  version = {0.6.0},
+  version = {0.6.1},
   year    = {2026},
   url     = {https://github.com/ACabrejas/JunctionRL}
 }

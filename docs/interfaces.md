@@ -2,7 +2,7 @@
 
 Run the examples from the project checkout after completing [installation](install.md). A wheel installation exposes the same commands and Python APIs. The files under `examples` come with the source archive. Give each new configuration a fresh output directory so that its checkpoints, manifests and measurements stay together.
 
-Use this JunctionRL 0.6.0 reference to compare the Workbench and CLI, inspect a saved experiment and connect a Python controller.
+Use this JunctionRL 0.6.1 reference to compare the Workbench and CLI, inspect a saved experiment and connect a Python controller.
 
 ## Command index
 

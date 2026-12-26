@@ -6,7 +6,30 @@ from statistics import pvariance
 import gymnasium as gym
 
 from .reward_catalog import REWARD_CATALOG, RewardMeasurements, score_reward
-from .online_rewards import _DOWNSTREAM, validate_online_reward as validate_online_reward
+from .online_rewards import _DOWNSTREAM, _PED, validate_online_reward as validate_online_reward
+
+
+# Only these fields can be obtained without enumerating incoming vehicles.
+# A new or unknown dependency keeps the full sampler.
+_LANE_FIELDS = frozenset("""
+duration_seconds queues previous_queues queue_seconds queue_squared_seconds
+queue_total_squared_seconds empty_seconds switches clearance_seconds demand
+""".split()) | _PED | _DOWNSTREAM
+
+
+def _wait_variance(waits):
+    """SUMO reports whole seconds as floats. Round only the final quotient."""
+    n = len(waits)
+    if not n:
+        return 0
+    total = squares = 0
+    for wait in waits:
+        if type(wait) is not float or not wait.is_integer():
+            return pvariance(waits)
+        seconds = int(wait)
+        total += seconds
+        squares += seconds * seconds
+    return (n * squares - total * total) / (n * n)
 
 
 class MeasuredEnv(gym.Wrapper):
@@ -23,13 +46,21 @@ class MeasuredEnv(gym.Wrapper):
         self.combination = combination
         self.diagnostic = diagnostic
         self.signals_only = signals_only and not reward and combination is None
-        self.downstream = diagnostic or bool(reward and REWARD_CATALOG[reward].required_fields & _DOWNSTREAM)
+        self._sample_vehicles = True
+        fields = REWARD_CATALOG[reward].required_fields if reward else frozenset()
         if combination is not None:
             from .experiments.reward_combination import measurement_fields
 
             if reward is not None:
                 raise ValueError("Choose a single reward or a weighted combination.")
-            self.downstream = self.downstream or bool(measurement_fields(combination) & _DOWNSTREAM)
+            fields = measurement_fields(combination)
+        self.downstream = diagnostic or bool(fields & _DOWNSTREAM)
+        self._required_fields = fields
+
+    def _use_reward_fields(self):
+        """Called before reset only for unrecorded experiment episodes."""
+        if self._required_fields and self._required_fields <= _LANE_FIELDS:
+            self._sample_vehicles = False
 
     def reset(self, **kwargs):
         state, info = self.env.reset(**kwargs)
@@ -45,6 +76,14 @@ class MeasuredEnv(gym.Wrapper):
         conn = getattr(sim, "_connection", None) or sim._conn
         self.signals = tuple(sorted(conn.trafficlight.getIDList()))
         self.masses = {}
+        from .junction_env import JunctionEnv
+
+        self._subscriptions = None
+        if self._sample_vehicles and not self.signals_only and type(conn).__module__ == "traci.connection":
+            from ._vehicle_sampling import VehicleSubscriptions
+
+            self._subscriptions = VehicleSubscriptions(conn.lane, self.lanes)
+        self._fixed_hold = type(sim) is JunctionEnv
         self.stop_age = {}
         self.last_indications = self._indications(conn)
         if self.downstream:
@@ -114,37 +153,58 @@ class MeasuredEnv(gym.Wrapper):
             self.ped_max = max(self.ped_max, service.max_wait_s)
             self.ped_out = service.completed_crossings - self.crossed
 
+        if not self._sample_vehicles:
+            return
         speeds = {}
         edges = {}
         self.speed = self.normalized = self.momentum = 0.0
         self.waits = []
+        subscriptions = self._subscriptions
+        if subscriptions:
+            subscriptions.begin_tick(conn)
+        # JunctionEnv advances min(decision_s, remaining) ticks. The last tick
+        # precedes terminal close. Variable-length holds keep sampling every tick.
+        endpoint = (not self._fixed_hold or self.ticks == self.sim.decision_s
+                    or self.sim.time == self.sim.duration)
+        domain = conn.vehicle
+        get_speed, get_allowed = domain.getSpeed, domain.getAllowedSpeed
+        get_wait = domain.getWaitingTime
         for lane in self.lanes:
-            for vehicle in conn.lane.getLastStepVehicleIDs(lane):
+            ids = subscriptions.ids(conn.lane, lane) if subscriptions else conn.lane.getLastStepVehicleIDs(lane)
+            for vehicle in ids:
                 edges[vehicle] = self.edge_for[lane]
                 if self.edges.get(vehicle, edges[vehicle]) != edges[vehicle]:
                     # A short connector can be traversed within one SUMO tick.
                     self.throughput += 1
                     self.entry_losses.pop(vehicle, None)
                     self.prior.pop(vehicle, None)
-                speed = conn.vehicle.getSpeed(vehicle)
+                if subscriptions:
+                    speed, allowed, wait = subscriptions.read(domain, vehicle)
+                    if endpoint:
+                        self.waits.append(wait)
+                else:
+                    speed = get_speed(vehicle)
+                    allowed = get_allowed(vehicle)
+                    if endpoint:
+                        self.waits.append(get_wait(vehicle))
                 speeds[vehicle] = speed
                 self.speed += speed
                 if vehicle not in self.masses:
-                    self.masses[vehicle] = conn.vehicle.getMass(vehicle)
+                    self.masses[vehicle] = domain.getMass(vehicle)
                 self.momentum += speed * self.masses[vehicle]
-                allowed = conn.vehicle.getAllowedSpeed(vehicle)
                 ratio = speed / allowed if allowed > 0 else 0.0
                 self.normalized += ratio
                 loss = max(0.0, 1 - ratio)
                 self.loss += loss
                 self.entry_losses[vehicle] = self.entry_losses.get(vehicle, 0.0) + loss
-                self.waits.append(conn.vehicle.getWaitingTime(vehicle))
         stopped = {v for v, speed in speeds.items() if speed < 0.1}
         self.stops += len((stopped - self.stopped) & self.incoming)
         self.stop_age = {v: self.stop_age.get(v, 0) + 1 for v in stopped}
         self.stopped = stopped
         self.wait += len(stopped)
         for vehicle in self.incoming - speeds.keys():
+            if subscriptions:
+                subscriptions.leave(domain, vehicle)
             self.masses.pop(vehicle, None)
             self.entry_losses.pop(vehicle, None)
             self.prior.pop(vehicle, None)
@@ -194,20 +254,23 @@ class MeasuredEnv(gym.Wrapper):
         if self.downstream:
             extra = dict(network_pressure=self.pressure, downstream_occupancy=self.occupancy,
                          spillback_seconds=self.spillback)
+        if self._sample_vehicles:
+            extra.update(
+                entry_time_loss_seconds=fsum(self.entry_losses.values()),
+                previous_entry_time_loss_seconds=fsum(self.prior.values()),
+                wait_seconds=self.wait, previous_wait_seconds=self.previous.wait_seconds,
+                time_loss_seconds=self.loss, previous_time_loss_seconds=self.previous.time_loss_seconds,
+                momentum_kg_m_s=self.momentum, stopped_age_sum_s=sum(self.stop_age.values()),
+                vehicle_count=len(self.incoming), speed_sum=self.speed, normalized_speed_sum=self.normalized,
+                max_wait_seconds=max(self.waits, default=0),
+                wait_variance_seconds_squared=_wait_variance(self.waits),
+                throughput=self.throughput, stops=self.stops,
+            )
         m = RewardMeasurements(**ped, **extra, demand=demand,
-            entry_time_loss_seconds=fsum(self.entry_losses.values()),
-            previous_entry_time_loss_seconds=fsum(self.prior.values()),
             duration_seconds=self.ticks, queues=self.queues, previous_queues=self.previous.queues,
             queue_seconds=self.queue, queue_squared_seconds=self.square,
             queue_total_squared_seconds=self.total_square, empty_seconds=self.empty,
-            wait_seconds=self.wait, previous_wait_seconds=self.previous.wait_seconds,
-            time_loss_seconds=self.loss, previous_time_loss_seconds=self.previous.time_loss_seconds,
-            momentum_kg_m_s=self.momentum, stopped_age_sum_s=sum(self.stop_age.values()),
-            vehicle_count=len(self.incoming), speed_sum=self.speed, normalized_speed_sum=self.normalized,
-            max_wait_seconds=max(self.waits, default=0),
-            wait_variance_seconds_squared=pvariance(self.waits) if self.waits else 0,
             switches=self.switches, clearance_seconds=self.clearance,
-            throughput=self.throughput, stops=self.stops,
         )
         self.previous = m
         info = dict(info, measurements=m.to_dict(), signal_intervals=self.intervals)

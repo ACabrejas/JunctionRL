@@ -21,10 +21,11 @@ def _settings(config):
 
 
 def make_environment(config, *, profile=None):
-    return _environment(config, profile=profile)
+    return _environment(config, profile=profile, retain_measurements=True)
 
 
-def _environment(config, *, profile=None, evaluation_reference=None, dropout=None):
+def _environment(config, *, profile=None, evaluation_reference=None, dropout=None, retain_measurements=False):
+    """Training and evaluation consume only scores unless recording an episode."""
     defaults = native_rewards(config["kind"])
     combination = config.get("reward_combination")
     catalogue = config["reward"] if combination is None and config["reward"] not in defaults else None
@@ -34,6 +35,8 @@ def _environment(config, *, profile=None, evaluation_reference=None, dropout=Non
     if profile or catalogue or combination:
         env = measured_environment(env, profile, catalogue, parameters=config.get("reward_parameters"),
                                    combination=combination)
+        if profile is None and not retain_measurements:
+            env._use_reward_fields()
     if "interval_reward" in config:
         from .interval import IntervalReward
         env = IntervalReward(env, **config["interval_reward"])
@@ -125,8 +128,9 @@ def evaluate_model(environment, seed, model):
 
 
 def learned_metrics(config, seed, model, *, dropout=None):
-    environment = (make_environment(config) if dropout is None else
-                   _environment(config, dropout=normalize_detector_dropout(dropout, config)))
+    if dropout is not None:
+        dropout = normalize_detector_dropout(dropout, config)
+    environment = _environment(config, dropout=dropout)
     return evaluate_model(environment, seed, model)["traffic_metrics"]
 
 
@@ -154,8 +158,7 @@ def baseline_metrics(config, seed, name, *, reference=None, dropout=None):
 
         return run("fixed", seed=seed, spacing=config["spacing_m"], **_settings(config))["metrics"]
 
-    environment = (make_environment(config) if evaluation_reference is None and dropout is None else
-                   _environment(config, evaluation_reference=evaluation_reference, dropout=dropout))
+    environment = _environment(config, evaluation_reference=evaluation_reference, dropout=dropout)
 
     def policy(state):
         if config["kind"] == "junction" and name != "queue":

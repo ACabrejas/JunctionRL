@@ -1,5 +1,28 @@
 # Changes and migration
 
+## JunctionRL 0.6.1
+
+JunctionRL 0.6.1 lowers SUMO per-step measurement cost. Scientific contracts, recording formats, seed accounting, rollout rules, and backend defaults stay unchanged.
+
+### Episode performance and measurement sampling
+
+- **Demand-driven internal sampling.** Unrecorded internal training, skipped recording episodes, and evaluation skip per-vehicle loops when the reward or weighted combination needs only known lane, signal, demand, or pedestrian fields. Uncertain or vehicle-dependent objectives fall back to full sampling.
+- **Unchanged public contracts.** Public `MeasuredEnv` and `make_environment` info payloads stay intact. All recorded profiles, unsupported-field checks, signal traces, and native per-second scores remain unchanged.
+- **Faster full research and diagnostic measurements.** Headless `traci` batches repeated per-vehicle reads through subscriptions with exact same-tick fallback. In-process `libsumo` keeps direct reads and drops redundant intermediate wait queries on fixed-duration junctions. Exact variance, maximums, lane order, multiplicity, clearance, arrivals, and serialization stay identical.
+- **Benchmark provenance guard.** The collection comparison helper now rejects runs where only one side records Git revision metadata. This prevents checkout overhead from skewing before-and-after timings.
+- **Measured Windows `five_leg` timings.** On Windows with Python 3.11.5, SUMO 1.29.0, matched non-git archives, and identical episode hashes, three cold fresh-process pairs of 3,600 s `five_leg` arterial Queue research collection with writes timed from `collect` moved from 21.024 to 5.966 s on `traci` and from 1.712 to 1.660 s on `libsumo`. Five warm resident `libsumo` pairs moved from 1.168 to 1.124 s.
+- **Measured Windows congested timings.** On 3,600 s `protected_cross` `near_saturation` `queue_pln` with 6 s Queue requests on `libsumo`, three alternating pairs moved from 2.997 to 1.747 s without recording and from 2.977 to 2.710 s with research measurements and no dataset writes.
+- **Scope limits.** These Queue numbers do not generalise to PPO training, other workloads, or other platforms. See [resource planning and benchmarks](performance.md) for full tables and methodology.
+
+### Platform and backend guidance
+
+- **Explicit defaults.** Windows defaults to in-process `libsumo` with one simulation per process. Linux defaults to `traci` based on historical releases, with no 0.6.1 Linux, Docker, or remote workflow testing.
+- **Optional Linux `libsumo` and GUI routing.** Interactive `--gui` always forces `traci`, and verified replay or branching stays guarded to Windows `libsumo`. [Installation](install.md) and [deployment](deployment.md) explain optional Linux headless `libsumo` opt-in where compatible wheels exist, using explicit `RL_TSC_BACKEND` with no silent auto-switch and no new hard dependency.
+
+### Upgrading
+
+Finish or recover active jobs with the package version that started them, then install 0.6.1 in a fresh virtual environment. Existing workspaces, run directories, explicit recording caps, and cloud spending settings remain readable without migration.
+
 ## JunctionRL 0.6.0
 
 JunctionRL 0.6.0 refines the local browser Workbench across study authoring, execution monitoring, and evidence analysis while keeping scientific defaults, approvals, and storage rules unchanged.

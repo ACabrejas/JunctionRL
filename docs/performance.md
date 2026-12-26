@@ -89,6 +89,10 @@ When evaluating whether a refactor speeds up collection without changing recorde
 python examples/compare_collection_costs.py --before-src ../earlier-checkout/src --after-src src --output comparison.json
 ```
 
+Use two extracted source archives or two equivalent Git checkouts. If Git is available, collection in a checkout reads the revision and working tree status for provenance. Comparing an archive with a checkout can therefore add two Git commands to only one side of each recorded batch. This fixed cost is particularly visible on short episodes. The comparison now records `git_revision_recorded` and refuses to compute a ratio if the two sides differ on this check.
+
+To run the comparison with TraCI on Windows, set `$env:RL_TSC_BACKEND = "traci"` in PowerShell before the command. Use `$env:RL_TSC_BACKEND = "libsumo"` for the in-process comparison and choose a different output filename. Check `runtime.sumo_backend` in each trial and restore your previous setting afterwards. Compare the two versions within each backend. The [installation guide](install.md#choose-the-sumo-backend) explains the platform defaults.
+
 The default fixture runs four 180-second `near_saturation` episodes on each layout with traffic seeds 1021 to 1024 across three repeats, producing 240 decisions per batch. On every process, `protected_cross` runs first and the `first_reset` measurement spans environment construction through the initial observation, including network generation. Subsequent batches reuse the warm network. Each trial runs inside a subprocess with a 120-second timeout, records SHA-256 fingerprints of both source trees and aborts if the trees change mid-run or if simulated seconds, decision counts or episode block digests disagree.
 
 The [matched collection comparison](results/collection-comparison.json) compares the codebase before and after moving signal constraints and baseline requests into the environments and sharing the collection loop. Medians across three repeats on Windows with libsumo 1.29.0 appear below.
@@ -107,6 +111,59 @@ The [matched collection comparison](results/collection-comparison.json) compares
 | Two-signal corridor | Diagnostic | 0.608 | 0.564 |
 
 Unrecorded batches finished roughly 5% faster on both layouts. Research throughput moved from 492 to 493 decisions per second on `protected_cross` and from 411 to 446 decisions per second on `pair`. Every one of the 72 recorded episode blocks stayed byte-identical across both versions. Treat these figures as evidence about a 180-second fixture on one Windows machine, and re-run the script whenever you measure a larger change.
+
+### Episode measurements in 0.6.1
+
+A busy junction can require thousands of vehicle readings between two signal decisions. TraCI sends these requests over a socket. JunctionRL now subscribes to the incoming lane and vehicle readings and requests missing values directly in the same simulation second. With libsumo, the Python process already has direct access. On fixed-duration junction decisions, the sampler reads each vehicle's waiting time at the end of the decision, including a shortened final hold. It still checks speeds every second to account for stops and time loss.
+
+During unrecorded training and evaluation, a queue-only score can skip vehicle enumeration. A combination that also uses waiting-time variance needs the full sample. This choice follows the reward dependencies. It leaves the measurements available to public environment callers and recorded episodes unchanged.
+
+We compared 0.6.0 and 0.6.1 on Windows with Python 3.11.5 and SUMO 1.29.0. Both source trees were outside Git. Times below are median wall seconds for a 3,600-second simulation using the Queue controller and traffic seed 1021. We alternated the order of the two versions over three pairs, except for the five warm pairs. The first three rows include writing the research episode. Each saved episode matched its earlier SHA-256 digest.
+
+| Layout, backend and workload | 0.6.0 (s) | 0.6.1 (s) |
+| --- | ---: | ---: |
+| Five leg, TraCI, fresh process | 21.024 | 5.966 |
+| Five leg, libsumo, fresh process | 1.712 | 1.660 |
+| Five leg, libsumo, warm process | 1.168 | 1.124 |
+| Protected cross, libsumo, scoring only | 2.997 | 1.747 |
+| Protected cross, libsumo, research measurements | 2.977 | 2.710 |
+
+For the five-leg case, time the following call with a new output directory each time. A fresh process starts the clock just before its first call. For the warm comparison we discarded one initial call per version and kept each process open.
+
+```python
+from pathlib import Path
+from junctionrl.collection import collect
+
+collect(Path("five-leg-sample"), scenario="five_leg", duration=3600,
+        seed=1021, controller="queue", demand="arterial", profile="research")
+```
+
+The last two rows isolate the environment loop on `protected_cross` under `near_saturation` demand after a 60-second warm-up. They use `queue_pln` and six-second requests. Each pair matched on actions, observations, rewards, signal intervals and final traffic metrics. The research case also matched on measurements. These two timings exclude dataset writes.
+
+For shorter episodes, run the comparison command above with `--episodes 2 --duration 180 --repeats 3 --seed 1021`. Each table entry covers two episodes. The baseline uses the controller without a recorder. The other rows include writing the indicated profile.
+
+| Backend, layout and profile | 0.6.0 (s) | 0.6.1 (s) |
+| --- | ---: | ---: |
+| traci · `protected_cross` · baseline | 1.439 | 1.430 |
+| traci · `protected_cross` · minimal | 1.540 | 1.532 |
+| traci · `protected_cross` · research | 4.459 | 1.864 |
+| traci · `protected_cross` · diagnostic | 5.166 | 2.484 |
+| traci · `pair` · baseline | 1.502 | 1.507 |
+| traci · `pair` · minimal | 1.583 | 1.590 |
+| traci · `pair` · research | 6.011 | 2.169 |
+| traci · `pair` · diagnostic | 6.494 | 2.709 |
+| libsumo · `protected_cross` · baseline | 0.172 | 0.176 |
+| libsumo · `protected_cross` · minimal | 0.237 | 0.236 |
+| libsumo · `protected_cross` · research | 0.261 | 0.259 |
+| libsumo · `protected_cross` · diagnostic | 0.309 | 0.290 |
+| libsumo · `pair` · baseline | 0.174 | 0.167 |
+| libsumo · `pair` · minimal | 0.204 | 0.198 |
+| libsumo · `pair` · research | 0.290 | 0.278 |
+| libsumo · `pair` · diagnostic | 0.299 | 0.291 |
+
+The largest change in the short runs was research collection over TraCI on the two-signal corridor. Minimal recording there took about 7 ms longer, and the unrecorded libsumo control on the protected cross took about 4 ms longer. Three pairs do not resolve differences this small reliably. All recorded episode blocks matched across versions within each backend.
+
+These are local collection measurements. Episode length, queue sizes and connection setup all affect elapsed time. A PPO learner with a six-step rollout also optimises the policy frequently. Measure a representative training run before using collection times to budget a study.
 
 ## Budget trajectory reconstruction and branching
 

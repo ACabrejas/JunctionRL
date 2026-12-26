@@ -20,6 +20,7 @@ Module names below are relative to `junctionrl`. For example, `junction_env` cor
 
 | Operation and manual chapter | Modules | Acceptance check |
 | --- | --- | --- |
+| [Check measurement costs](performance.md) | `_vehicle_sampling` | `test_vehicle_sampling.py`, `test_scoring_measurements.py` check same-tick fallback, lane order, partial decisions, reward dependencies and skipped vehicle queries |
 | [Operate an approved study](study.md) | `study`, `study_catalog`, `study_results` | `test_study.py`, `test_study_catalog.py`, `test_study_results.py`, `test_gui_inspect.py` check discovery, approval, coverage and paired comparisons |
 | [Control cloud spending](cloud-budget.md) | `deployment.budget`, `deployment.journals`, `deployment.study` | `test_cloud_budget.py`, `test_cloud_study.py`, `test_study_workspace.py` check the operator switch, spending commitments and agreement across clients |
 | [Design a study and inspect results](gui.md) | `gui`, `gui.__main__`, `gui.app`, `gui.adapter`, `gui.draft_store`, `gui.execution`, `gui.runner`, `gui.job_progress`, `gui.deploy`, `gui.batch`, `gui.evidence` | `test_gui_installed.py`, `test_gui_runner.py`, `test_local_queue04.py`, `test_training_progress04.py`, `test_gui_deploy.py`, `test_gui_batch.py`, `test_batch_acceptance.py`, `test_batch_evidence.py` check the local server, job lifecycle, offline export and Batch review |

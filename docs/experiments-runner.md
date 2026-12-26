@@ -22,7 +22,7 @@ The three sample configurations in the table below each request 1,500 completed 
 
 ### Check a long five-leg PPO run before starting
 
-For JunctionRL 0.6.0, save the reviewed variant YAML and run `junctionrl check-config --config five-leg.yaml --preview`. Compare its `config` with the reviewed variant, including ordered seed lists, demand, signal timing, observation inputs, reward, discount, recording and PPO parameters. The Workbench checks the saved YAML digest and compares its resolved configuration with `manifest.json` when continuing a job. Use the same package version throughout.
+For JunctionRL 0.6.1, save the reviewed variant YAML and run `junctionrl check-config --config five-leg.yaml --preview`. Compare its `config` with the reviewed variant, including ordered seed lists, demand, signal timing, observation inputs, reward, discount, recording and PPO parameters. The Workbench checks the saved YAML digest and compares its resolved configuration with `manifest.json` when continuing a job. Use the same package version throughout.
 
 For example, assume one learner, `junction` / `five_leg`, 1,500 episodes of 3,600 seconds, a nine-second decision interval and PPO with `n_steps: 128` and `batch_size: 32`. These are example settings. Read the actual values from your preview.
 

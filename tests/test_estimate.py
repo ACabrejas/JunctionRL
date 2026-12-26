@@ -1,6 +1,7 @@
 from importlib.util import find_spec
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -79,3 +80,20 @@ def test_worker_schedules_produce_identical_episode_shards(tmp_path):
     assert workers["active_worker_processes"] == 2
     assert workers["parallel_bytes"] == workers["serial_bytes"] > 0
     assert result["reconstruction"]["branch_dataset"]["simulated_seconds"] == 29
+
+
+def test_collection_comparison_rejects_unbalanced_provenance():
+    script = Path(__file__).resolve().parents[1] / "examples" / "compare_collection_costs.py"
+    timings = runpy.run_path(str(script))["_timings"]
+
+    def trial(recorded):
+        profile = dict(git_revision_recorded=recorded, simulated_seconds=6,
+                       transitions=1, episode_digests=["same"], wall_seconds=1)
+        case = dict(first_reset_seconds=1, profiles={"research": profile})
+        return {"scenarios": {"pair": case}}
+
+    for recorded in (True, False):
+        result = timings([trial(recorded)], [trial(recorded)])
+        assert result["pair"]["research"]["after_over_before"] == 1
+    with pytest.raises(RuntimeError, match="Unequal Git provenance"):
+        timings([trial(False)], [trial(True)])
