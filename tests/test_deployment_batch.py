@@ -57,6 +57,15 @@ def test_batch_rejects_input_paths():
         batch_files(1, "staged/config.yaml", "exit 0")
 
 
+def _archive_contents(source):
+    path, = source.glob("artifacts-*.tar.gz")
+    with tarfile.open(path, "r:gz") as archive:
+        return {
+            member.name.removeprefix("./"): archive.extractfile(member).read()
+            for member in archive if member.isfile()
+        }
+
+
 @pytest.fixture
 def local_batch(tmp_path):
     shell = shutil.which("sh")
@@ -109,12 +118,7 @@ exit {status}
     assert result.returncode == status, (result.stdout, result.stderr)
     assert result.stdout.endswith("example-stdout\nexample-stderr\n")
     assert not (source / "results").exists()
-    with tarfile.open(next(source.glob("artifacts-*.tar.gz")), "r:gz") as archive:
-        archived_files = {
-            member.name.removeprefix("./"): archive.extractfile(member).read()
-            for member in archive.getmembers()
-            if member.isfile()
-        }
+    archived_files = _archive_contents(source)
     assert archived_files == {
         "run.sh": (source / "run.sh").read_bytes(),
         "plan.json": b"{}",
@@ -145,12 +149,7 @@ def test_batch_archives_staging_failure(local_batch):
     result = run()
 
     assert result.returncode != 0
-    with tarfile.open(next(source.glob("artifacts-*.tar.gz")), "r:gz") as archive:
-        contents = {
-            member.name.removeprefix("./"): archive.extractfile(member).read()
-            for member in archive.getmembers()
-            if member.isfile()
-        }
+    contents = _archive_contents(source)
     assert contents["exit-code.txt"].strip() == str(result.returncode).encode("ascii")
     assert b"sweep.json" in contents["run.log"]
     assert b"script-ran" not in contents["run.log"]

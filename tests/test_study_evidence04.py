@@ -2,10 +2,9 @@
 
 import pytest
 
-from junctionrl.experiments.receipts import record_report
 from junctionrl.experiments.storage import read_json, write_json
 from junctionrl.study_results import results
-from test_study_results import _job
+from test_study_results import _checkpoint_evidence, _job, _write_and_rehash
 
 
 def test_result_exposes_admission_independently_of_selected_metric(tmp_path):
@@ -20,8 +19,7 @@ def test_result_exposes_admission_independently_of_selected_metric(tmp_path):
         signal_service={"observed_seconds": 108},
     )
     pair["baselines"]["fixed"].update(inserted=40, arrived=30)
-    write_json(path, evaluation)
-    record_report(root, ["plot.svg"])
+    _write_and_rehash(path, evaluation)
 
     response = results(tmp_path, job, ["vehicle_time_loss_s"])
     assert response["complete"]
@@ -56,32 +54,11 @@ def test_contradictory_counts_fail_even_when_metric_unrelated(tmp_path, phase, g
     path = root / f"{phase}.json"
     raw = read_json(path)
     raw["pairs"][0][group][name].update(change)
-    write_json(path, raw)
-    record_report(root, ["plot.svg"])
+    _write_and_rehash(path, raw)
 
     response = results(tmp_path, job, ["vehicle_time_loss_s"])
     assert not response["complete"]
     assert "Invalid admission evidence" in response["variants"][0]["exclusion"]
-
-
-def _checkpoint_evidence(root):
-    raw = read_json(root / "validation.json")
-    pairs = []
-    for seed, name in raw["checkpoints"].items():
-        learner = root / "policies" / seed
-        records = [dict(episode=index) for index in range(1, 7)]
-        prior = f"episode-000003-{seed}"
-        for checkpoint, episodes in ((prior, 3), (name, 6)):
-            directory = learner / "checkpoints" / checkpoint
-            directory.mkdir(parents=True)
-            write_json(directory / "state.json", dict(completed_episodes=episodes, decisions=episodes * 12,
-                                                      episodes=records[:episodes]))
-            for draw in raw["pairs"]:
-                pairs.append(dict(policy_seed=int(seed), checkpoint=checkpoint, completed_episodes=episodes,
-                                  decisions=episodes * 12, traffic_seed=draw["traffic_seed"],
-                                  metrics=draw["policies"][seed]))
-        write_json(learner / "latest.json", dict(checkpoint=name, history=[prior, name]))
-    return dict(phase="validation", checkpoints=raw["checkpoints"], pairs=pairs)
 
 
 def test_versioned_receipt_preserves_held_out_when_checkpoint_rows_invalid(tmp_path):
@@ -101,12 +78,10 @@ def test_versioned_receipt_preserves_held_out_when_checkpoint_rows_invalid(tmp_p
             name: _differences(pairs, str(policy["policy_seed"]), name) for name in pairs[0]["baselines"]
         }
     write_json(root / "report.json", report)
-    write_json(root / "checkpoint-validation.json", scores)
-    record_report(root, ["plot.svg"], evidence_version=1)
+    _write_and_rehash(root / "checkpoint-validation.json", scores, evidence_version=1)
     assert results(tmp_path, job, ["vehicle_time_loss_s"])["complete"]
     scores["pairs"].pop()
-    write_json(root / "checkpoint-validation.json", scores)
-    record_report(root, ["plot.svg"], evidence_version=1)
+    _write_and_rehash(root / "checkpoint-validation.json", scores, evidence_version=1)
     with pytest.raises(ValueError):
         verify_report(root)
     response = results(tmp_path, job, ["vehicle_time_loss_s"])
@@ -132,8 +107,7 @@ def test_retained_checkpoint_validation_reconciles_rows_without_erasing_held_out
         evidence["pairs"][0]["decisions"] = 36.0
     elif fault == "route":
         evidence["pairs"][0]["metrics"] = dict(evidence["pairs"][0]["metrics"], routes_sha256="a" * 64)
-    write_json(root / "checkpoint-validation.json", evidence)
-    record_report(root, ["plot.svg"])
+    _write_and_rehash(root / "checkpoint-validation.json", evidence)
 
     response = results(tmp_path, job, ["vehicle_time_loss_s"])
     first = response["variants"][0]

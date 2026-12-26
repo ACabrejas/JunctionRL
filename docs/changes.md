@@ -1,5 +1,13 @@
 # Changes and migration
 
+## JunctionRL 0.6.2
+
+JunctionRL 0.6.2 is a housekeeping release. It consolidates duplicated test harnesses and maintenance checks while keeping runtime behaviour, scientific contracts, storage formats, and user workflows unchanged.
+
+- **Test and harness cleanup.** Shared browser and Python test helpers reduce duplication across the test suite while preserving behaviour checks, execution guards, and public imports.
+- **Documentation alignment.** Version pins, wheel filenames, and release links in the installation and usage guides now point to 0.6.2. Historical benchmark records and the `#workbench-operator-qa-060` troubleshooting anchor remain intact.
+- **Upgrading.** Finish or recover active jobs with the package version that started them, then install 0.6.2 in a fresh virtual environment. Existing workspaces, run directories, explicit recording caps, and cloud spending settings remain readable without migration.
+
 ## JunctionRL 0.6.1
 
 JunctionRL 0.6.1 lowers SUMO per-step measurement cost. Scientific contracts, recording formats, seed accounting, rollout rules, and backend defaults stay unchanged.

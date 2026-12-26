@@ -16,7 +16,7 @@ Choose at most one Batch flag per launch. **Simulation** appears in tests with a
 
 ## Prepare a bundle
 
-Install the same JunctionRL release on both machines. The experiment extra supplies PyYAML and the CPU training dependencies. Use the advanced extra on the worker when `plan.json` lists `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
+For offline export, install `junctionrl[deploy]==0.6.2` in the planning environment. The worker checks the exact release recorded in `plan.json`. Install `junctionrl[experiment]==0.6.2` on the worker for CPU training, or `junctionrl[advanced]==0.6.2` when the plan requires `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
 
 From a source checkout with the installed commands, prepare separate bundles for the two matched variants.
 
@@ -217,7 +217,7 @@ For the synthetic job above, allow one E2 standard VM with two vCPUs, a single w
 
 Use a Linux cluster with a durable shared directory, a matching installed virtual environment visible on the compute node, and site-approved allocation settings. Review `job.sbatch` for one node, one task, one CPU per worker, 4 GiB per worker and the wall limit. Set `RUN_DIR` and `VENV` to absolute Linux paths. Provide site account, partition and QoS flags when required. The script uses the virtual environment's Python directly and clears inherited environment variables before running the workload. Sites requiring environment modules or special Slurm configuration should review this with their administrator.
 
-These are manual scheduler operations. Keep the same extracted bundle in a fresh directory on shared storage. Use a clean submission environment. Record the returned job ID, and set `JOB_ID` to that number for accounting.
+These are manual scheduler operations. Keep the same extracted bundle in a fresh directory on shared storage. Use a clean submission environment. Submit once and record the returned job ID.
 
 ```sh
 set -eu
@@ -225,6 +225,11 @@ set -eu
 SBATCH=$(command -v sbatch)
 env -i PATH=/usr/bin:/bin JUNCTIONRL_ALLOW_SLURM=1 "$SBATCH" --export=ALL \
   --chdir="$RUN_DIR" "$RUN_DIR/job.sbatch" "$VENV"
+```
+
+For a separate accounting check, set `JOB_ID` to the recorded number. If the submission reply was lost, check the scheduler for the original job before considering another submission.
+
+```sh
 sacct -j "${JOB_ID:?}" --format=JobID,State,ExitCode,Elapsed,MaxRSS
 ```
 

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require('playwright');
 
-const gui = path.join(__dirname, '..', 'src', 'junctionrl', 'gui');
+const { gui } = require('./guiHarness.cjs');
 const origin = 'http://127.0.0.1:43210';
 const jobId = 'b'.repeat(32);
 const attemptId = 'jr-' + 'a'.repeat(32);

@@ -14,6 +14,14 @@ junctionrl algorithms
 
 The inventory compares this page with the package tree, command parser, algorithm registries, configuration validator and direct dependency declarations. It prints the versions and licence labels found in the active environment. It cannot establish scientific validity, fitness for a particular network or permission to distribute a third-party binary.
 
+## Choose the checks for a change
+
+For an ordinary edit, start with the row in the source map that covers the behaviour you changed. For example, if you changed vehicle sampling, run `python -m pytest -q tests/test_vehicle_sampling.py tests/test_scoring_measurements.py -rs`. The final option lists skipped checks and explains which prerequisites were missing. For a change to the guide or navigation, run `python -m pytest -q tests/test_manual_index.py tests/test_coverage.py -rs` and inspect the rendered pages.
+
+Before a release, run the full suite with the relevant optional dependencies. Build the distributions, check their contents with `python examples/check_distribution.py` and repeat the affected journeys using the installed wheel outside the checkout. The [browser checks](#checking-the-workbench-from-the-browser) exercise the handoffs between screens that an isolated module test cannot cover.
+
+Some checks need a specific platform or a previously completed disposable run. Record which ones ran. A missing fixture should never trigger a new training campaign or require access to a researcher's workspace. The simulated deployment checks cover request handling and recovery. Live infrastructure requires separate authorisation.
+
 ## Source map
 
 Module names below are relative to `junctionrl`. For example, `junction_env` corresponds to `src/junctionrl/junction_env.py`. Test names are relative to `tests/`. Run a row with a command such as `python -m pytest -q tests/test_stages.py`. Internal helper modules appear here so that a change to the public interface can be traced to the relevant implementation.
@@ -169,6 +177,14 @@ The print toolchain and video binaries are separate installations. A source rele
 ## Checking the Workbench from the browser
 
 The [Workbench tutorial](gui.md) follows a study from its starting point through a saved decision. The browser suites in the source distribution cover this workflow alongside the Python checks above.
+
+For an installed check, set `PYTHON` to the interpreter with the wheel installed. Set `JUNCTIONRL_GUI_INSTALLED` to the absolute directory containing the installed `junctionrl` package and its `.dist-info` directory. To find that directory, run the following with the selected interpreter outside the checkout.
+
+```sh
+python -c "from pathlib import Path; import junctionrl; print(Path(junctionrl.__file__).resolve().parent.parent)"
+```
+
+For a checkout check, unset `JUNCTIONRL_GUI_INSTALLED` and set `JUNCTIONRL_GUI_SOURCE=1`. Choose only one mode. Run the relevant suites serially. The shared `tests/guiHarness.cjs` file supplies test setup and is never a journey on its own.
 
 | Question | Browser suites in `tests/` |
 |---|---|

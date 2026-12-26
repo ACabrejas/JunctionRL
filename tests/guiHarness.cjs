@@ -1,0 +1,197 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { mkdir, mkdtemp, readdir, rm, writeFile } = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { createInterface } = require('node:readline');
+// Shared test infrastructure only. Keep the evidence suite independent of Playwright.
+const installed = process.env.JUNCTIONRL_GUI_INSTALLED;
+const fromSource = process.env.JUNCTIONRL_GUI_SOURCE === '1';
+const source = path.resolve(__dirname, '../src');
+if (installed) {
+  assert.ok(path.isAbsolute(installed), 'JUNCTIONRL_GUI_INSTALLED must be an absolute site-packages or wheel target directory');
+  assert.ok(!fromSource, 'Choose installed or checkout mode, not both');
+  const fs = require('node:fs');
+  const entries = fs.readdirSync(installed);
+  assert.ok(entries.some(name => /^junctionrl-.*\.dist-info$/i.test(name)), 'Missing installed JunctionRL metadata');
+  assert.ok(fs.existsSync(path.join(installed, 'junctionrl/gui/workbench.html')), 'Missing installed Workbench');
+}
+const gui = path.join(installed || source, 'junctionrl/gui');
+
+function pythonEnv() {
+  if (installed) return {...process.env, PYTHONPATH: installed, PYTHONNOUSERSITE: '1'};
+  if (fromSource) return {...process.env, PYTHONPATH: source};
+  return {...process.env};
+}
+
+// Verify the import path in the actual fixture process, before its first product import.
+function fixtureScript(script) {
+  if (!installed) return script;
+  return String.raw`
+import os
+from pathlib import Path
+from importlib.util import find_spec
+expected = Path(os.environ["JUNCTIONRL_GUI_INSTALLED"]) / "junctionrl" / "__init__.py"
+if not expected.samefile(find_spec("junctionrl").origin):
+    raise RuntimeError("Fixture did not resolve the selected installed JunctionRL")
+` + script;
+}
+
+const serverScript = String.raw`
+import sys
+
+from junctionrl import study_catalog
+from junctionrl.gui import main, execution, runner
+from junctionrl.experiments import local_storage
+
+def forbid(*args, **kwargs):
+    print("Forbidden execution in the GUI test", file=sys.stderr, flush=True)
+    raise RuntimeError("Execution is disabled in this test")
+
+def guard(event, args):
+    if event in {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "socket.connect", "socket.getaddrinfo"}:
+        forbid()
+
+runner.submit = runner.cancel = runner.recover = forbid
+sys.addaudithook(guard)
+
+# Prepare real YAML and validate the definition without depending on the test
+# machine's disk space or on installation of a simulator or learning stack.
+find_spec = execution.find_spec
+optional_training = {"gymnasium", "torch", "stable_baselines3", "libsumo", "traci"}
+execution.find_spec = lambda name: object() if name in optional_training else find_spec(name)
+installed = study_catalog._installed
+catalog_packages = {"gymnasium", "numpy", "torch", "stable-baselines3", "libsumo", "traci"}
+study_catalog._installed = lambda name: "test" if name in catalog_packages else installed(name)
+study_catalog._binary = lambda name: name == "sumo"
+local_storage.check_run_headroom = lambda *args, **kwargs: None
+main(["--no-browser", "--workspace", sys.argv[1]])
+`;
+
+async function startWorkbench(t, {width = 1280, height = 900, deviceScaleFactor = 1, nativeZoom = false} = {}) {
+  const workspace = await mkdtemp(path.join(os.tmpdir(), 'junctionrl-journey-'));
+  const env = pythonEnv();
+  const { chromium } = require('playwright');
+  const server = spawn(env.PYTHON || 'python', ['-B', '-c', fixtureScript(serverScript), workspace], {
+    cwd: workspace, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const closed = once(server, 'close');
+  closed.catch(() => {});
+  const lines = createInterface({ input: server.stdout });
+  let serverLog = '';
+  let browser;
+  server.stderr.on('data', data => { serverLog += data; });
+  t.after(async () => {
+    try {
+      if (browser) await browser.close();
+    } finally {
+      lines.close();
+      server.kill();
+      try {
+        await closed;
+      } finally {
+        await rm(workspace, { recursive: true, force: true });
+      }
+    }
+    assert.doesNotMatch(serverLog, /Forbidden execution/);
+  });
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), 10000);
+  let url;
+  try {
+    [url] = await Promise.race([
+      once(lines, 'line', { signal: timeout.signal }),
+      closed.then(([code]) => { throw Error('Workbench exited (' + code + ').\n' + serverLog); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+  assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+  const origin = new URL(url).origin;
+  let context;
+  const channel=process.platform==='win32'?'msedge':undefined;
+  if(nativeZoom){
+    const extension=path.join(workspace,'local-zoom');
+    await mkdir(extension);
+    await writeFile(path.join(extension,'manifest.json'),JSON.stringify({
+      manifest_version:3,name:'Isolated zoom test',version:'1',permissions:['tabs'],
+      background:{service_worker:'worker.js'},
+    }));
+    await writeFile(path.join(extension,'worker.js'),'chrome.runtime.onInstalled.addListener(()=>{});');
+    context=browser=await chromium.launchPersistentContext(path.join(workspace,'browser'),{
+      channel,headless:true,viewport:null,reducedMotion:'reduce',
+      ignoreDefaultArgs:['--disable-extensions','--headless'],
+      args:['--headless=new','--disable-background-networking','--disable-gpu','--disable-sync',
+        '--window-size=1306,893','--force-device-scale-factor=1',
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+        '--disable-extensions-except='+extension,'--load-extension='+extension],
+    });
+  }else{
+    browser = await chromium.launch({
+      channel, args: ['--disable-background-networking'],
+    });
+    context = await browser.newContext({
+      serviceWorkers: 'block', locale: 'en-US', viewport: { width, height }, deviceScaleFactor,
+    });
+  }
+  const errors = [], unexpectedRequests = [], prepares = [], submissions = [];
+  const attempts={drafts:0,prepare:0,submit:0};
+  const version=context.browser().version(),started=new Date();
+  context.on('request',request=>{
+    if(request.method()!=='POST')return;
+    const endpoint=new URL(request.url()).pathname.slice(1);
+    if(Object.hasOwn(attempts,endpoint))attempts[endpoint]++;
+  });
+  t.after(()=>t.diagnostic(JSON.stringify({version,started,viewport:nativeZoom?'native':{width,height},attempts})));
+  const safePosts = new Set(['/validate', '/study/preview', '/drafts', '/prepare']);
+  let simulateSubmitFailure = false;
+  await context.route('**/*', route => {
+    const request = route.request();
+    const target = new URL(request.url());
+    const method = request.method();
+    if (target.origin === origin) {
+      if (method === 'GET') return route.continue();
+      if (method === 'POST' && safePosts.has(target.pathname)) {
+        if (target.pathname === '/prepare') prepares.push(request.postDataJSON());
+        return route.continue();
+      }
+      if (method === 'POST' && target.pathname === '/submit' && simulateSubmitFailure) {
+        submissions.push(request.postDataJSON());
+        return route.fulfill({ status: 409, json: { error: 'Confirmation expired. Review the study again.' } });
+      }
+    }
+    unexpectedRequests.push(method + ' ' + target.href);
+    return route.abort();
+  });
+  context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  async function assertNoExecution() {
+    assert.deepEqual(unexpectedRequests, []);
+    assert.deepEqual(errors, []);
+    const response = await context.request.get(origin + '/jobs');
+    assert.equal(response.ok(), true);
+    assert.deepEqual(await response.json(), []);
+    assert.deepEqual(await readdir(path.join(workspace, 'jobs')).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }), []);
+  }
+  return { context, page, url, prepares, submissions, assertNoExecution,
+    allowSimulatedSubmitFailure: () => { simulateSubmitFailure = true; } };
+}
+
+const field = (page, key) => page.locator('[data-field="' + key + '"]');
+const navigate = (page, name) => page.getByRole('navigation', { name: 'Workbench' })
+  .getByRole('button', { name, exact: true });
+const reviewButton = page => page.locator('#studio').getByRole('button', { name: /Review & jobs/ });
+const help = (page, label) => page.getByRole('button', { name: label });
+
+async function assertReflow(page) {
+  const widths = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));
+  assert.ok(widths.document <= widths.viewport + 1, JSON.stringify(widths));
+}
+
+module.exports = {gui, pythonEnv, fixtureScript, startWorkbench, field, navigate, reviewButton, help, assertReflow};

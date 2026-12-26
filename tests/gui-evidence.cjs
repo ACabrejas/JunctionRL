@@ -2,7 +2,8 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 global.crypto ??= require('node:crypto').webcrypto;
-const asset = name => require(require('node:path').join(process.cwd(), name));
+const assetRoot = process.env.JUNCTIONRL_GUI_INSTALLED ? require('./guiHarness.cjs').gui : process.cwd();
+const asset = name => require(require('node:path').join(assetRoot, name));
 const Study=asset('study.js'), P=asset('portable.js'), C=asset('compare.js'), curves=asset('curves.js');
 const source=()=>({
   schema:1,name:'Paired intervals',id:'review',source:'first-machine',revision:3,workers:4,

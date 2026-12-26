@@ -1,32 +1,15 @@
 """Checksummed reports must also have complete, consistent checkpoint scores."""
 import pytest
 
-from junctionrl.experiments.receipts import record_report
 from junctionrl.experiments.storage import read_json, write_json
 from junctionrl.study_results import results
 
-from test_study_results import _job
+from test_study_results import _checkpoint_evidence, _job, _write_and_rehash
 
 
 def _with_committed_history(folder):
     job = _job(folder, count=1)
     run = folder / "variant-1"
-    final_rows = read_json(run / "validation.json")
-    scores = []
-    for learner, final in final_rows["checkpoints"].items():
-        policy = run / "policies" / learner
-        history = [f"episode-000002-{learner}", final]
-        write_json_after_mkdir = policy / "latest.json"
-        for name, completed in zip(history, (2, 6), strict=True):
-            checkpoint = policy / "checkpoints" / name
-            checkpoint.mkdir(parents=True)
-            write_json(checkpoint / "state.json", dict(completed_episodes=completed,
-                       decisions=completed * 12, episodes=list(range(1, completed + 1))))
-            for draw in final_rows["pairs"]:
-                scores.append(dict(policy_seed=int(learner), checkpoint=name, completed_episodes=completed,
-                                   decisions=completed * 12, traffic_seed=draw["traffic_seed"],
-                                   metrics=dict(draw["policies"][learner], inserted=99)))
-        write_json(policy / "latest.json", dict(checkpoint=final, history=history))
     for phase in ("validation", "evaluation"):
         path = run / f"{phase}.json"
         measurements = read_json(path)
@@ -36,9 +19,8 @@ def _with_committed_history(folder):
                     row.setdefault("arrived", 20)
                     row["inserted"] = 99
         write_json(path, measurements)
-    write_json(run / "checkpoint-validation.json",
-               dict(phase="validation", checkpoints=final_rows["checkpoints"], pairs=scores))
-    record_report(run, ["plot.svg"])
+    scores = _checkpoint_evidence(run, prior_episode=2, records=list(range(1, 7)))
+    _write_and_rehash(run / "checkpoint-validation.json", scores)
     return job, run
 
 
@@ -69,8 +51,7 @@ def test_current_hashes_do_not_excuse_bad_checkpoint_scores(tmp_path, fault):
         scores["phase"] = "evaluation"
     elif fault == "wrong-route":
         rows[0]["metrics"]["routes_sha256"] = "f" * 64
-    write_json(path, scores)
-    record_report(run, ["plot.svg"])
+    _write_and_rehash(path, scores)
     output = results(tmp_path, job, ["vehicle_time_loss_s"])
     assert not output["complete"]
     variant = output["variants"][0]
@@ -85,12 +66,10 @@ def test_impossible_traffic_counts_in_unrequested_metric(tmp_path):
     path = run / "evaluation.json"
     data = read_json(path)
     next(iter(data["pairs"][0]["policies"].values()))["arrived"] = 100
-    write_json(path, data)
-    record_report(run, ["plot.svg"])
+    _write_and_rehash(path, data)
     output = results(tmp_path, job, ["vehicle_time_loss_s"])
     assert not output["complete"]
     assert output["variants"][0]["exclusion"]
-
 
 
 def test_report_summary_cannot_contradict_held_out_rows(tmp_path):
@@ -111,8 +90,7 @@ def test_report_summary_cannot_contradict_held_out_rows(tmp_path):
             for key in ("fixed", "queue")
         }
     report["policies"][0]["paired_differences"]["fixed"]["vehicle_time_loss_s"]["mean_delta"] = 999
-    write_json(path, report)
-    record_report(run, ["plot.svg"])
+    _write_and_rehash(path, report)
     output = results(tmp_path, job, ["vehicle_time_loss_s"])
     assert not output["complete"]
     assert output["variants"][0]["exclusion"]

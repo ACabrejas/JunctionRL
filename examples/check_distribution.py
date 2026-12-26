@@ -84,6 +84,7 @@ def check(directory):
             "docs/gui/cloud-settings.png",
             "docs/gui/home.png",
             "examples/study.json",
+            "tests/guiHarness.cjs",
             "tests/gui-analysis.cjs",
             "tests/gui-authoring.cjs",
             "tests/gui-batch.cjs",

@@ -4,7 +4,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const {chromium}=require('playwright');
-const gui=path.resolve(__dirname,'../src/junctionrl/gui');
+const { gui } = require('./guiHarness.cjs');
 
 async function session(t) {
   const browser=await chromium.launch({channel:process.platform==='win32'?'msedge':undefined,

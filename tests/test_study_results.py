@@ -66,6 +66,34 @@ def _job(folder, count=2):
     return job
 
 
+def _checkpoint_evidence(root, *, prior_episode=3, records=None):
+    """Build retained states and matching scores for the six-episode _job fixture."""
+    if records is None:
+        records = [dict(episode=index) for index in range(1, 7)]
+    raw = read_json(root / "validation.json")
+    pairs = []
+    for seed, name in raw["checkpoints"].items():
+        learner = root / "policies" / seed
+        prior = f"episode-{prior_episode:06d}-{seed}"
+        for checkpoint, episodes in ((prior, prior_episode), (name, len(records))):
+            directory = learner / "checkpoints" / checkpoint
+            directory.mkdir(parents=True)
+            write_json(directory / "state.json", dict(completed_episodes=episodes, decisions=episodes * 12,
+                                                      episodes=records[:episodes]))
+            for draw in raw["pairs"]:
+                pairs.append(dict(policy_seed=int(seed), checkpoint=checkpoint, completed_episodes=episodes,
+                                  decisions=episodes * 12, traffic_seed=draw["traffic_seed"],
+                                  metrics=draw["policies"][seed]))
+        write_json(learner / "latest.json", dict(checkpoint=name, history=[prior, name]))
+    return dict(phase="validation", checkpoints=raw["checkpoints"], pairs=pairs)
+
+
+def _write_and_rehash(path, data, *, evidence_version=None):
+    """Keep checksums current so semantic faults reach the evidence reader."""
+    write_json(path, data)
+    record_report(path.parent, ["plot.svg"], evidence_version=evidence_version)
+
+
 def test_multiple_learners_variants_and_citations(tmp_path):
     job = _job(tmp_path, 6)
     output = results(tmp_path, job, ["arrived", "vehicle_time_loss_s"])
@@ -94,7 +122,6 @@ def test_any_incomplete_variant_blocks_even_other_pairs(tmp_path, fault):
     job = _job(tmp_path, 3)
     root = tmp_path / "variant-2"
     file = root / "evaluation.json"
-    evaluation = read_json(file)
     if fault == "deleted":
         file.unlink()
     elif fault == "checksum":
@@ -106,15 +133,16 @@ def test_any_incomplete_variant_blocks_even_other_pairs(tmp_path, fault):
         write_json(root / "job-receipt.json", dict(receipt, attemptId="b" * 32))
     elif fault == "changed":
         root.with_suffix(".yaml").write_text("changed")
+    elif fault == "validation":
+        (root / "validation.json").unlink()
+        record_report(root, ["plot.svg"])
     else:
+        evaluation = read_json(file)
         if fault == "route":
             evaluation["pairs"][0]["policies"]["33"]["routes_sha256"] = "a" * 64
         if fault == "draw":
             evaluation["pairs"].pop()
-        if fault == "validation":
-            (root / "validation.json").unlink()
-        write_json(file, evaluation)
-        record_report(root, ["plot.svg"])
+        _write_and_rehash(file, evaluation)
     output = results(tmp_path, job, ["arrived"])
     assert not output["complete"] and not output["comparisons"]
     assert output["variants"][1]["exclusion"]
@@ -126,8 +154,7 @@ def test_null_measurement_preserves_other_metrics(tmp_path):
     root = tmp_path / "variant-2"
     data = read_json(root / "evaluation.json")
     data["pairs"][0]["policies"]["27"]["vehicle_time_loss_s"] = None
-    write_json(root / "evaluation.json", data)
-    record_report(root, ["plot.svg"])
+    _write_and_rehash(root / "evaluation.json", data)
     output = results(tmp_path, job, ["vehicle_time_loss_s", "arrived"])
     variant = output["variants"][1]
     assert not output["complete"] and output["comparisons"] == []
@@ -143,8 +170,7 @@ def test_changed_demand_only_excludes_unmatched_pairs(tmp_path):
     for group in ("policies", "baselines"):
         for row in data["pairs"][0][group].values():
             row["routes_sha256"] = "f" * 64
-    write_json(root / "evaluation.json", data)
-    record_report(root, ["plot.svg"])
+    _write_and_rehash(root / "evaluation.json", data)
     output = results(tmp_path, job, ["arrived"])
     assert output["complete"]
     assert [(p["left"], p["right"]) for p in output["comparisons"]] == [(1, 3)]

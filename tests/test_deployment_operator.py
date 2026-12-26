@@ -691,12 +691,9 @@ def test_refresh_and_cancel_exclude_each_other_through_followup_poll(pair):
     assert other.refresh()["state"] == "CANCELLED"
 
 
-def test_rename_failure_leaves_receipt_unchanged_and_allows_retrieval(pair, tmp_path, monkeypatch):
-    operator, cloud = pair
-    request = operator.prepare(SWEEP, **TARGET)
-    attempt = request["review"]["attempt"]
-    cloud.state = "SUCCEEDED"
-    before = operator.submit(approval(operator, request))
+def test_rename_failure_leaves_receipt_unchanged_and_allows_retrieval(succeeded, tmp_path, monkeypatch):
+    operator, cloud, before = succeeded
+    attempt = before["review"]["attempt"]
     destination = tmp_path / "failed"
 
     def fail_rename(path, target):
@@ -715,12 +712,9 @@ def test_rename_failure_leaves_receipt_unchanged_and_allows_retrieval(pair, tmp_
     assert cloud.calls.count("download") == 2
 
 
-def test_retrieval_rejects_wrong_incomplete_or_unsafe_results(pair, tmp_path):
-    operator, cloud = pair
-    request = operator.prepare(SWEEP, **TARGET)
-    attempt = request["review"]["attempt"]
-    cloud.state = "SUCCEEDED"
-    operator.submit(approval(operator, request))
+def test_retrieval_rejects_wrong_incomplete_or_unsafe_results(succeeded, tmp_path):
+    operator, cloud, receipt = succeeded
+    attempt = receipt["review"]["attempt"]
     with pytest.raises(ValueError):
         operator.retry(attempt)
     with pytest.raises(ValueError):

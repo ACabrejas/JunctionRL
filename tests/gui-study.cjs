@@ -4,7 +4,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const {chromium}=require('playwright');
-const gui=path.join(__dirname,'../src/junctionrl/gui');
+const { gui } = require('./guiHarness.cjs');
 const origin='http://127.0.0.1:43210';
 const job={id:'a'.repeat(32),attemptId:'b'.repeat(32),definitionId:'c'.repeat(64),studyId:'d'.repeat(64),
   attempt:2,variant:2,total:2,state:'completed',stage:'report',results:['v1','v2']};

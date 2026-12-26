@@ -17,6 +17,14 @@ from junctionrl.gui.app import Handler, initialize
 from junctionrl.gui.execution import starter, canonical, validated, capabilities, validate_config
 
 
+def planning_definition(configs):
+    identity = dict(format="junctionrl.workbench.definition", version=1,
+                    packageVersion=capabilities()["version"])
+    digest = sha256(canonical(dict(**identity, configs=configs)).encode()).hexdigest()
+    return dict(**identity, seedMode="explicit", execution="planning-only",
+                definitionId=digest, variants=[{"config": config} for config in configs])
+
+
 class InstalledWorkbench(unittest.TestCase):
     def setUp(self):
         self.assertTrue(callable(main))
@@ -224,11 +232,7 @@ class InstalledWorkbench(unittest.TestCase):
             config["training"]["policy_seeds"] = [13, 11, 12]
             config["environment"]["decision_s"] = interval
             configs.append(config)
-        identity = dict(format="junctionrl.workbench.definition", version=1,
-                        packageVersion=capabilities()["version"])
-        digest = sha256(canonical(dict(**identity, configs=configs)).encode()).hexdigest()
-        definition = dict(**identity, seedMode="explicit", execution="planning-only",
-                          definitionId=digest, variants=[{"config": c} for c in configs])
+        definition = planning_definition(configs)
         result = json.loads(self.fetch("/prepare", {"definition": definition}))
         self.assertEqual([yaml.safe_load(text) for text in result["yaml"]], configs)
         self.assertFalse(Path(result["output"]).exists())
@@ -267,11 +271,7 @@ class InstalledWorkbench(unittest.TestCase):
 
         config = starter()["config"]
         config["training"]["policy_seeds"] = [11, 12]
-        identity = dict(format="junctionrl.workbench.definition", version=1,
-                        packageVersion=capabilities()["version"])
-        digest = sha256(canonical(dict(**identity, configs=[config])).encode()).hexdigest()
-        definition = dict(**identity, seedMode="explicit", execution="planning-only",
-                          definitionId=digest, variants=[{"config": config}])
+        definition = planning_definition([config])
         with patch("os.sched_getaffinity", return_value={0, 1}, create=True), patch.object(runner, "_start",
                                                                                       side_effect=lambda _, row: row):
             prepared = json.loads(self.fetch("/prepare", dict(definition=definition, workers=2)))

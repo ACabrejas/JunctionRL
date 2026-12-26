@@ -8,7 +8,7 @@ const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {readFile} = require('node:fs/promises');
 const {chromium} = require('playwright');
-const gui = path.join(__dirname,'..','src','junctionrl','gui');
+const { gui, pythonEnv, fixtureScript } = require('./guiHarness.cjs');
 const origin = 'http://127.0.0.1:43210';
 const assets = ['style.css','jobs.css','deploy.css','workbench.css','planner.js','jobs.js','deploy.js'];
 const shell = `<!doctype html><meta charset="utf-8">
@@ -137,9 +137,8 @@ for target in ("slurm", "batch"):
                               digest=hashlib.sha256(raw).hexdigest(), plan=json.loads(archive.read("plan.json")))
 print(json.dumps(result))
 `;
-  const env={...process.env};
-  if(env.JUNCTIONRL_GUI_SOURCE==='1')env.PYTHONPATH=path.resolve(__dirname,'../src');
-  return JSON.parse(execFileSync(env.PYTHON||'python',['-B','-c',source],{env,encoding:'utf8',windowsHide:true}));
+  const env = pythonEnv();
+  return JSON.parse(execFileSync(env.PYTHON||'python',['-B','-c',fixtureScript(source)],{env,encoding:'utf8',windowsHide:true}));
 }
 
 test('Live and saved counts, silence, log pause, focus, stale data and narrow reflow',async t=>{

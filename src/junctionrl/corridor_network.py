@@ -2,17 +2,12 @@
 
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
-import subprocess
-from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
 
 from .demand import APPROACHES
-from .pedestrian_network import (
-    NETCONVERT_OPTIONS, PedestrianJunction, describe_crossings, vehicle_links, write_exclusive_program,
-)
+from .junction_builder import _convert
+from .pedestrian_network import PedestrianJunction, describe_crossings, vehicle_links, write_exclusive_program
 from .scenarios import AXIS_BY_APPROACH, OPPOSITE
-from .sumo_tools import sumo_binary
 
 
 SCENARIOS = {"tee": 1, "pair": 2, "arterial3": 3, "short_pair": 2}
@@ -132,21 +127,7 @@ def build_network(scenario: str, spacing: float, pedestrians: bool = False) -> C
         outgoing.append(tuple(outs.get(approach) for approach in APPROACHES))
         movements.append(expected)
 
-    executable = sumo_binary("netconvert")
-    with TemporaryDirectory(prefix="junctionrl-network-") as temp:
-        directory = Path(temp)
-        for name, root in (("nodes", nodes), ("edges", edges), ("connections", connections)):
-            ET.ElementTree(root).write(directory / f"{name}.xml", encoding="utf-8")
-        result = subprocess.run(
-            [executable, "--node-files", "nodes.xml", "--edge-files", "edges.xml",
-             "--connection-files", "connections.xml", "--no-turnarounds",
-             *(NETCONVERT_OPTIONS if pedestrians else ()),
-             "--output-file", "network.xml"],
-            cwd=directory, capture_output=True, text=True, check=False,
-        )
-        if result.returncode:
-            raise RuntimeError(f"netconvert failed for {scenario}: {result.stderr.strip()}")
-        root = ET.parse(directory / "network.xml").getroot()
+    root = _convert(scenario, nodes, edges, connections, pedestrians, prefix="junctionrl-network-")
     walking = tuple(describe_crossings(root, junction) for junction in junctions) if pedestrians else ()
     states = tuple(_signal_states(root, junction, expected, walking[index] if walking else None)
                    for index, (junction, expected) in enumerate(zip(junctions, movements, strict=True)))

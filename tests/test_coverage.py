@@ -62,7 +62,7 @@ def test_command_routes(capsys):
     # Only commands shipped under the original package name have aliases.
     assert declared == primary | {"rl-tsc" + suffix: primary["junctionrl" + suffix]
                                   for suffix in ("", "-compare", "-corridor")}
-    for entry in declared.values():
+    for entry in set(declared.values()):
         module, function = entry.split(":")
         base = (ROOT / "src").joinpath(*module.split("."))
         path = base / "__init__.py" if base.is_dir() else base.with_suffix(".py")

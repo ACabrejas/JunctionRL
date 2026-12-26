@@ -1,4 +1,5 @@
 from itertools import combinations
+from subprocess import CompletedProcess
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -6,6 +7,31 @@ import pytest
 from junctionrl.demand import PROFILES, iter_departures
 from junctionrl.junctions import JUNCTIONS, build_junction, write_routes
 from junctionrl.sumo import _start_connection, _sumo_binary
+
+
+@pytest.mark.parametrize("scenario, pedestrians", [("five_leg", False), ("pair", True)])
+def test_netconvert_failure_names_scenario_and_cleans_inputs(monkeypatch, scenario, pedestrians):
+    from junctionrl import corridor_network, junction_builder
+    from junctionrl.pedestrian_network import NETCONVERT_OPTIONS
+
+    directories = []
+
+    def reject(command, *, cwd, **kwargs):
+        directories.append(cwd)
+        for name in ("nodes", "edges", "connections"):
+            assert ET.parse(cwd / f"{name}.xml").getroot().tag == name
+        assert "--no-turnarounds" in command
+        assert all((option in command) == pedestrians for option in NETCONVERT_OPTIONS)
+        return CompletedProcess(command, 1, stderr=" bad connection\n")
+
+    monkeypatch.setattr(junction_builder, "sumo_binary", lambda name: name)
+    monkeypatch.setattr(junction_builder.subprocess, "run", reject)
+    with pytest.raises(RuntimeError, match=f"^netconvert failed for {scenario}: bad connection$"):
+        if scenario == "pair":
+            corridor_network.build_network.__wrapped__(scenario, 300, pedestrians)
+        else:
+            junction_builder.build_network.__wrapped__(scenario, JUNCTIONS[scenario], pedestrians)
+    assert len(directories) == 1 and not directories[0].exists()
 
 
 def test_layout_progression_and_eight_stage_position():

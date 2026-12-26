@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
+const { pythonEnv, fixtureScript } = require('./guiHarness.cjs');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { createInterface } = require('node:readline');
@@ -41,8 +42,8 @@ test.after(async () => browser?.close());
 
 async function fixture(t, width = 1280) {
   const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'operator-'));
-  const server = spawn(process.env.PYTHON || 'python', ['-B', '-u', '-c', serverScript, workspace], {
-    cwd: workspace, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  const server = spawn(process.env.PYTHON || 'python', ['-B', '-u', '-c', fixtureScript(serverScript), workspace], {
+    cwd: workspace, env: pythonEnv(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const closed = once(server, 'close');
   const lines = createInterface({input: server.stdout});

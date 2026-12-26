@@ -263,7 +263,7 @@ if "queue_mean" in data.available_rewards():
 
 | Area | Status | Scope & boundaries |
 | --- | --- | --- |
-| **SUMO 1.29.0 headless** (workbench, YAML runner, presets, baselines, rewards, offline audit) | **Supported** | Verified on **Windows** with `libsumo` in 0.6.1. **Linux** `traci` support rests on historical releases with no 0.6.1 Linux, Docker, or remote checks. Optional Linux `libsumo` requires compatible wheels and explicit `RL_TSC_BACKEND` with no silent auto-switch. macOS is unverified, and `--gui` forces `traci` as **Experimental**. |
+| **SUMO 1.29.0 headless** (workbench, YAML runner, presets, baselines, rewards, offline audit) | **Supported** | Verified on **Windows** with `libsumo` in 0.6.2. **Linux** `traci` support rests on historical releases with no 0.6.2 Linux, Docker, or remote checks. Optional Linux `libsumo` requires compatible wheels and explicit `RL_TSC_BACKEND` with no silent auto-switch. macOS is unverified, and `--gui` forces `traci` as **Experimental**. |
 | **External-agent study interface & manual Notebook** ([study](docs/study.md), [notebook](docs/research.md)) | **Supported (local)** | Shared presets, `POST /study/preview`, explicit approval, local queue, live vs. committed progress, verified results, and Workbench inspection on Windows; release-specific acceptance outcomes are published in each release's notes. |
 | **Measured timings & limits** ([performance](docs/performance.md)) | **Measured limits** | On Windows 3,600 s Queue runs with matched archives and identical episode hashes, `five_leg` arterial research collection with writes moved from 21.024 to 5.966 s on `traci`, and congested `protected_cross` internal `queue_pln` without recording moved from 2.997 to 1.747 s on `libsumo`. These figures do not generalise to PPO, other workloads, or other platforms. See [docs/performance.md](docs/performance.md) for full tables and limits. |
 | **Online & offline RL** | **Supported / Experimental** | `ppo`, `a2c`, and `dqn` have end-to-end verified workflows; the other 10 online methods and 6 CPU offline batch methods are **Experimental** (fixture-verified). |
@@ -300,7 +300,7 @@ JunctionRL began from doctoral research on traffic signal control and is maintai
 @software{cabrejas_egea_junctionrl,
   author  = {Cabrejas Egea, Alvaro},
   title   = {JunctionRL},
-  version = {0.6.1},
+  version = {0.6.2},
   year    = {2026},
   url     = {https://github.com/ACabrejas/JunctionRL}
 }

@@ -1,5 +1,5 @@
 'use strict';
-// From the source checkout, set PYTHON to a Python with pytest and the GUI
+// For a source checkout set JUNCTIONRL_GUI_SOURCE=1 and PYTHON to a Python with pytest and the GUI
 // dependencies. Run node --test tests/gui-research.cjs with Playwright installed.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -8,6 +8,7 @@ const {once} = require('node:events');
 const path = require('node:path');
 const {chromium} = require('playwright');
 
+const { pythonEnv, fixtureScript } = require('./guiHarness.cjs');
 const root = path.resolve(__dirname, '..');
 const server = String.raw`
 import subprocess, sys, tempfile
@@ -52,8 +53,8 @@ with tempfile.TemporaryDirectory() as temp:
 `;
 
 async function fixture(t) {
-  const python = spawn(process.env.PYTHON || 'python', ['-B', '-c', server], {
-    cwd:root, windowsHide:true, env:{...process.env, PYTHONPATH:process.env.PYTHONPATH||path.join(root,'src')}
+  const python = spawn(process.env.PYTHON || 'python', ['-B', '-c', fixtureScript(server)], {
+    cwd:root, windowsHide:true, env:pythonEnv()
   });
   let errors = '';
   python.stderr.on('data', chunk => { errors += chunk; });

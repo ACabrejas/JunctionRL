@@ -32,7 +32,7 @@ Check the staged files before opening a pull request. Keep trained models, event
 
 ## Workbench release checks
 
-Use a disposable workspace and an installed wheel. Set `PYTHON` to that environment's Python interpreter. The browser checks need Node.js, Playwright with its test assertions, and Edge on Windows or Chromium elsewhere. Use `JUNCTIONRL_GUI_SOURCE=1` for a source run of the journey suite. The research suite loads its fixture from the checkout. Keep these checks serial on a shared workstation.
+Use a disposable workspace and an installed wheel. Set `PYTHON` to that environment's Python interpreter. The browser checks need Node.js, Playwright with its test assertions, and Edge on Windows or Chromium elsewhere. Through `tests/guiHarness.cjs`, set `JUNCTIONRL_GUI_INSTALLED` to the absolute `site-packages` (or wheel target) directory to verify an installed package, or set `JUNCTIONRL_GUI_SOURCE=1` for a checkout run; do not set both. See [the source and test index](docs/coverage.md) for the full release-check procedures. Keep these checks serial on a shared workstation.
 
 ```sh
 node --test --test-concurrency=1 tests/gui-journeys.cjs tests/gui-study.cjs tests/gui-research.cjs tests/gui-batch.cjs

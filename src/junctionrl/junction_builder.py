@@ -34,9 +34,10 @@ class JunctionNetwork:
     pedestrians: tuple[PedestrianJunction, ...] = ()
 
 
-def _convert(scenario, nodes, edges, connections, pedestrians):
+def _convert(scenario, nodes, edges, connections, pedestrians, *, prefix="junctionrl-junction-"):
+    """Convert plain junction or corridor XML before checking signal metadata."""
     executable = sumo_binary("netconvert")
-    with TemporaryDirectory(prefix="junctionrl-junction-") as temp:
+    with TemporaryDirectory(prefix=prefix) as temp:
         directory = Path(temp)
         for name, root in (("nodes", nodes), ("edges", edges), ("connections", connections)):
             ET.ElementTree(root).write(directory / f"{name}.xml", encoding="utf-8")
