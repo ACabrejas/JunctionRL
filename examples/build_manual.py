@@ -160,6 +160,10 @@ def render_chapter(index, group, title, source, files):
             return table(n, render)
         if kind == "image":
             path = (source.parent / n.attrs["src"]).resolve().relative_to(ROOT).as_posix()
+            if path.lower().endswith(".png"):
+                picture = pymupdf.Pixmap(str(ROOT / path))
+                if picture.height > picture.width:
+                    return f"#align(center, image({string(path)},height:460pt,alt:{string(n.content)}))"
             return f"#image({string(path)},width:100%,alt:{string(n.content)})"
         if kind in ("bullet_list", "ordered_list"):
             items = ",".join("[" + render(x).strip() + "]" for x in n.children)
@@ -243,6 +247,9 @@ def proof(pdf, entries):
         if any(src.stem not in destinations for _, _, src in entries):
             raise ValueError("Incomplete chapter links in contents")
         for page in book:
+            for image in page.get_image_info():
+                if not page.rect.contains(pymupdf.Rect(image["bbox"])):
+                    raise ValueError(f"Image outside page {page.number+1}")
             if not page.get_text(clip=(0, 55, 595, 785)).strip():
                 raise ValueError(f"Empty page {page.number+1}")
             for word in page.get_text("words"):
