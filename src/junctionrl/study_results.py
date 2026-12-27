@@ -122,11 +122,15 @@ def _evaluation(root, config):
 
 def _return_samples(history):
     """Bound unsmoothed samples for clients. Older checkpoints can lack returns."""
+    if not isinstance(history, list):
+        return []
     count = min(100, len(history))
     samples = []
     for i in range(count):
         index = i * (len(history) - 1) // max(1, count - 1)
         row = history[index]
+        if not isinstance(row, dict):
+            return []
         value = row.get("return")
         if (row.get("episode") != index + 1 or type(value) not in (float, int)
                 or not isfinite(value)):

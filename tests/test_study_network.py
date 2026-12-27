@@ -11,6 +11,7 @@ from junctionrl.study_results import _return_samples
 
 
 def test_training_samples_preserve_endpoints_and_legacy_omissions():
+    assert not _return_samples([1, 2, 3])
     assert not _return_samples([{"episode": 1}])
     rows = [{"episode": n, "return": -n} for n in range(1, 202)]
     trace = _return_samples(rows)
