@@ -1,7 +1,6 @@
 """Offline Batch review and archive checks for the shared architecture comparison."""
 from copy import deepcopy
 import json
-import subprocess
 
 import pytest
 
@@ -10,16 +9,10 @@ from junctionrl.deployment import budget, operator
 from junctionrl.experiments.architecture import checkpoint_architecture
 from junctionrl.experiments.presets import get_preset
 from test_cloud04_evidence import ATTEMPT, RUN, _archive, _sweep_bundle
-from test_deployment_operator import TARGET
+from test_deployment_operator import TARGET, offline_batch
 
 
-@pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    def forbidden(*args, **kwargs):
-        pytest.fail("Offline review cannot start any worker or SDK process")
-
-    monkeypatch.setattr(subprocess, "Popen", forbidden)
-    monkeypatch.setattr(operator, "_gcloud", forbidden)
+pytestmark = pytest.mark.usefixtures("offline_batch")
 
 
 def test_selected_architecture_owns_its_quote_and_attempt(tmp_path):

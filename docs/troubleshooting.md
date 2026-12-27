@@ -69,7 +69,7 @@ Verified replay and branching require Windows, in-process `libsumo` 1.29.0, cars
 
 ## Workbench operator Q&A (0.6.0)
 
-Common questions for the 0.6.0 browser Workbench (**Home**, **Studies**, **Execution**, **Results**, **Notebook**, and **Settings**). For full walkthroughs, see the [Workbench guide](gui.md), [external-agent study guide](study.md), [notebook guide](research.md), and [cloud spending controls](cloud-budget.md).
+These questions cover the browser Workbench from 0.6.0 through 0.6.7 (**Home**, **Studies**, **Execution**, **Results**, **Notebook**, and **Settings**). For full walkthroughs, see the [Workbench guide](gui.md), [external-agent study guide](study.md), [notebook guide](research.md), and [cloud spending controls](cloud-budget.md).
 
 ### Authoring, presets, seeds, and Review & jobs
 
@@ -159,6 +159,10 @@ New generated drafts default **Study → Learners and traffic → Training traff
 #### Why did my demo validate only the final checkpoint, and how do I score earlier saved checkpoints?
 New demonstrations default **Study → Saves and validation** to **Final only** to avoid unnecessary intermediate validation. Choose **Periodic** (**Save every (episodes)** and **Validate every (episodes), plus the last**) or **Every saved checkpoint** before launching, and inspect **Review & jobs → Saves and validation workload** (using **Show all … validation episodes** with **Previous** / **Next** on larger plans). After a run finishes, score additional retained checkpoints locally from **Results → Overview → Score saved checkpoints** (**Choose episodes** → **Review saved checkpoints** → check trust → **Approve and score checkpoints**) or via `junctionrl score-checkpoints`. Supplemental results stay separate in **Supplemental scoring result** (`supplemental/<requestId>/scores.json`) and never modify scheduled validation or held-out reports.
 
+#### Why does the preview show fewer extra simulations than checkpoint scores?
+
+Training already scores the final checkpoint. When these results pass verification, JunctionRL reuses them. For example, if you score three checkpoints on two validation draws for one learner, two of the six scores are already available. Only four additional simulations are needed. See the [worked example](runner-reference.md).
+
 #### **Execution** shows **Checkpoint scoring** or **Retry remaining validation**—will retrying retrain my model?
 No. **Checkpoint scoring** tracks completed/total validation draws, verified final-score reuse, learner, actual episode, validation seed, and update time separately from durable completion. On a stopped job, **Retry remaining validation** previews scheduled, verified, and remaining draws, preserves saved training checkpoints, and resumes only the unfinished validation pairs.
 
@@ -174,7 +178,11 @@ Check the phase, link or route named in the message. In NetEdit, isolate a singl
 
 #### Why does traffic repeat when I change the seeds?
 
-A supplied `.rou.xml` fixes the scheduled departures across training, validation and evaluation. Automatic seed management still works, but a new seed cannot change that schedule. For new traffic draws, choose **Remove routes**, enter approach volumes and turn fractions, then review and save the generated scenario.
+A supplied `.rou.xml` fixes the scheduled departures across training, validation and evaluation. Review shows **Same supplied schedule every episode** and Results flags repeated traffic. Different seed numbers do not give independent evidence of performance on unseen traffic. For new traffic draws, choose **Remove routes**, enter approach volumes and turn fractions, then review and save the generated scenario.
+
+#### What does “Source XML” mean in the comparison table?
+
+The table gives different XML texts different numbers so you can spot a change without scrolling through the files. Check the junction digest and inspect the exported bundle for the full text. The table abbreviates the display only. The original XML, including comments, still travels with the bundle.
 
 #### Why does Batch ask to transfer my junction again?
 

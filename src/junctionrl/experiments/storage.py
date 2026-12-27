@@ -116,6 +116,14 @@ def runtime():
     }
 
 
+def incompatible_occupancy_scale(config, recorded):
+    """Legacy occupancy units matter for downstream rewards and diagnostic recordings."""
+    if recorded.get("lane_occupancy_unit") == "fraction":
+        return False
+    recording = config["training"].get("recording") or {}
+    return config["environment"]["reward"] == "downstream_occupancy" or recording.get("profile") == "diagnostic"
+
+
 def source_revision():
     root = Path(__file__).resolve().parents[3]
     git = shutil.which("git")

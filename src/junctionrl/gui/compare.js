@@ -2,6 +2,7 @@
 
 // Keep the evidence checks independent of the DOM so the same guards cover exports.
 const Comparison = (() => {
+  const fixedWarning='Fixed schedule · repeated traffic. Multiple seeds reuse the supplied departures and do not establish independent traffic draws.';
   const palette=['#007b70','#3e64b2','#bd6513','#8456aa','#b54560','#477890'];
   const metrics={
     vehicle_time_loss_s:{name:'Time loss',unit:'veh·s',lower:true},
@@ -86,8 +87,8 @@ const Comparison = (() => {
     const differs=values=>unique(values.map(signature)).length>1;
     if(differs(environments.map(e=>e.imported?.sha256)))
       blocks.push('Different junction bundles. Select runs with the same reviewed geometry, timing and demand.');
-    if(environments.some(e=>e.imported?.review?.demand.mode==='fixed'))
-      cautions.push('Fixed schedule · repeated traffic. Multiple seeds reuse the supplied departures and do not establish independent traffic draws.');
+    const fixedSchedule=environments.some(e=>e.imported?.review?.demand?.mode==='fixed');
+    if(fixedSchedule)cautions.push(fixedWarning);
     if(groups.length<2)blocks.push('Select at least two runs.');
     if(groups.some(g=>!validSeed(g.run.learner?.seed)))blocks.push('A learner seed is unknown.');
     const identities=runs.filter(r=>r.source).map(r=>signature([r.source,r.learner?.seed]));
@@ -144,7 +145,7 @@ const Comparison = (() => {
       cautions.push('Repeated learner seeds within a configuration are not independent replications. Its spread is withheld.');
     const low=Math.min(...counts),high=Math.max(...counts);
     const replication=counts.length?(low===high?String(low):low+'–'+high):'0';
-    return {groups,seeds,learners,configurations,blocks:unique(blocks),cautions,replication,unverified,paired:!blocks.length};
+    return {groups,seeds,learners,configurations,fixedSchedule,blocks:unique(blocks),cautions,replication,unverified,paired:!blocks.length};
   }
   function reference(model,key){
     if(key==='fixed'||key==='queue')return {name:key==='fixed'?'Fixed':'Queue',value:(_,row)=>row.baselines?.[key]};
@@ -303,7 +304,7 @@ const Comparison = (() => {
     }
     return rows.map(row=>row.map(quote).join(',')).join('\r\n')+'\r\n';
   }
-  return {findings,tradePoints,axis,assess,aggregate,differences,spread,csv,metrics,reference,palette,number,display};
+  return {fixedWarning,findings,tradePoints,axis,assess,aggregate,differences,spread,csv,metrics,reference,palette,number,display};
 })();
 if(typeof module!=='undefined')module.exports=Comparison;
 
@@ -347,6 +348,7 @@ if(typeof window!=='undefined')window.networkResults=function networkResults(run
   return `<section id="networkResults" class="box network-plan cmp-networks" aria-label="Network architecture">
     <h2>Network architecture</h2>
     <p>${matched?'Matched architecture settings · Only hidden widths change. Common seeds do not guarantee identical initial weights.':'Inspect the settings and learner seeds before attributing differences to hidden widths.'}</p>
+    ${!selection&&model.fixedSchedule?'<p class="d-callout">'+esc(Comparison.fixedWarning)+'</p>':''}
     ${same?'<p class="sub">'+esc(settings[0])+'</p>':''}
     ${!paired?'<p class="d-callout">Traffic means withheld. Open Compare and check the source reports for missing or incompatible evidence.</p>':
       unverified.length?'<p class="d-callout">Provisional outcomes. Missing route digests prevent verification of identical traffic.</p>':''}
@@ -373,6 +375,10 @@ if(typeof window!=='undefined')window.renderComparison=function renderComparison
   const {assess,aggregate,differences,spread,csv,metrics,reference,palette,number,display}=Comparison;
   const model=assess(runs),{groups,seeds,blocks,cautions,replication,paired}=model;
   const diff=differences(runs);
+  // Keep the source comparison exact without inserting megabytes of XML into the table.
+  const setting=(row,v)=>typeof v==='string'&&/^environment\.imported\.(net|routes)Xml$/.test(row.path)
+    ?'Source XML '+(row.values.indexOf(v)+1)+' · see junction digest'
+    :display(v);
   const metricHelp={
     vehicle_time_loss_s:'Vehicle-seconds lost relative to ideal travel time. Check vehicle admissions and completions before interpreting a lower total.',
     mean_queue_vehicles:'Mean number of queued vehicles across the scored window.',
@@ -405,12 +411,12 @@ if(typeof window!=='undefined')window.renderComparison=function renderComparison
       <button data-section="config">Settings · ${diff.length} changed</button>
     </nav>
     <section class="box cmp-summary">
-      <div class="head"><div><h2>Held-out comparison ${help('Each row is one trained learner. A traffic seed specifies a demand draw. Repeating a draw with the same policy does not create another independent learner.')}</h2>
+      <div class="head"><div><h2>Held-out comparison ${help('Each row is one trained learner. Traffic seeds vary generated demand. Fixed routes reuse the supplied schedule. Repeating a draw with the same policy does not create another independent learner.')}</h2>
         <p class="sub">${groups.length} learners · ${model.configurations.length} configuration${model.configurations.length===1?'':'s'} · ${replication} learner seed${replication==='1'?'':'s'} per configuration · ${overlap} / ${drawCount} common traffic draws</p></div>
         <div class="cmp-actions"><span class="cmp-status ${paired&&!model.unverified.length?'':'cmp-warn'}">${!paired?'Pairing unavailable':model.unverified.length?'Seeds and counts only':'Matched routes'}</span>
         <button data-csv ${!seeds.length?'disabled':''}>Export CSV ↓</button></div>
       </div>
-      <p class="cmp-guide">Held-out traffic tests the saved policy on separate demand draws. Choose an outcome and a reference, then check how many vehicles each controller served.</p>
+      <p class="cmp-guide">${model.fixedSchedule?'Fixed routes replay the supplied traffic during evaluation.':'Held-out traffic tests the saved policy on separate demand draws.'} Choose an outcome and a reference, then check how many vehicles each controller served.</p>
       ${blocks.length?'<div class="cmp-block"><b>Showing individual draws only. Cross-run averages and differences are withheld.</b>'+List(blocks)+
         '<p>Check the affected runs below. For a paired comparison, select runs with the same held-out protocol and complete reports. If routes differ, use runs based on the same saved traffic inputs.</p>'+coverageButton+'</div>':''}
       <div class="cmp-notes"><div>
@@ -445,7 +451,7 @@ if(typeof window!=='undefined')window.renderComparison=function renderComparison
     <p class="sub">Letters group identical stored settings except learner seed lists. Each letter applies only to this selection.</p>
     ${diff.length?`<p class="sub">Highlighted values differ from the first run. Scroll inside the table for additional columns.</p>
       <div class="cmp-scroll" tabindex="0" role="region" aria-label="Configuration differences"><table class="cmp-table"><thead><tr><th>Setting</th>${groups.map((g,i)=>'<th>'+configTag(g)+swatch(i)+esc(g.name)+'</th>').join('')}</tr></thead>
-      <tbody>${diff.map(row=>`<tr><th scope="row">${esc(row.path)}</th>${row.values.map(v=>'<td><span class="'+(JSON.stringify(v)!==JSON.stringify(row.values[0])?'cmp-changed':'')+'">'+esc(display(v))+'</span></td>').join('')}</tr>`).join('')}</tbody></table></div>`:'<p class="sub">No setting differs between the selected manifests.</p>'}
+      <tbody>${diff.map(row=>`<tr><th scope="row">${esc(row.path)}</th>${row.values.map(v=>'<td><span class="'+(JSON.stringify(v)!==JSON.stringify(row.values[0])?'cmp-changed':'')+'">'+esc(setting(row,v))+'</span></td>').join('')}</tr>`).join('')}</tbody></table></div>`:'<p class="sub">No setting differs between the selected manifests.</p>'}
     </section>
   </div>`;
   const el=q=>container.querySelector(q);

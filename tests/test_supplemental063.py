@@ -53,6 +53,23 @@ def saved(tmp_path, monkeypatch):
                            runtime=runtime, last=path)
 
 
+def test_legacy_occupancy_scale_blocks_only_affected_scores(saved):
+    state_path = saved.last / "state.json"
+    state = read_json(state_path)
+    del state["runtime"]["lane_occupancy_unit"]
+    write_json(state_path, state)
+    selection = dict(policy_seed=11, latest=True)
+    assert scoring.preview_scores(saved.run, selection)["ready"]
+
+    path = saved.run / "manifest.json"
+    document = read_json(path)
+    document["config"]["training"]["recording"] = {"profile": "diagnostic"}
+    write_json(path, document)
+    preview = scoring.preview_scores(saved.run, selection)
+    assert not preview["ready"] and any("occupancy scale" in reason for reason in preview["reasons"])
+    assert not saved.loads
+
+
 def test_preview_selection_and_denied_authority(saved):
     run = saved.run
     latest = dict(policy_seed=11, latest=True)

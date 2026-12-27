@@ -38,7 +38,7 @@ No running simulator or model loading is needed for inspection. The optional fol
 
 On **Home**, choose **Start with demo**. This opens an editable example without starting a job. The question for this lesson is whether requesting a signal change more often improves traffic flow over the same 108 seconds.
 
-![Home with starting points, recent studies and execution status](gui/home.png)
+![Earlier Home screen with starting points, recent studies and execution status, before the SUMO import option was added](gui/home.png)
 
 **First study walkthrough** gives you the steps before you start. Both Home and Studies offer the demo, a research preset, the Tempe public benchmark, **Import SUMO junction**, and definition import. On a return visit, **Studies** lists your drafts first. **New study…** jumps to the starting points. **Designer**, **Compare** and **Inspector** also have shortcuts in the sidebar. On smaller screens, open the menu at the top left.
 
@@ -116,7 +116,7 @@ On narrow viewports (down to 320 CSS px) and at 200% zoom, the live diagram stac
 
 ![Workbench Review & jobs for the four-shape Tanh PPO study showing per-variant trainable parameter cards, matched table, and local/export actions](gui/network-review.png)
 
-In **Results**, JunctionRL displays trainable parameter count, elapsed training time, held-out physical traffic outcomes, and learning curves together while keeping multi-seed variability separate from single-learner views. The three captures below come from a bounded three-episode synthetic verification run (`protected_cross`, two learner seeds `11, 12`, two held-out draws) and illustrate the interface rather than an algorithm ranking:
+In **Results**, JunctionRL displays trainable parameter count, elapsed training time, held-out physical traffic outcomes, and learning curves together while keeping multi-seed variability separate from single-learner views. The three captures below illustrate a separate three-episode interface check on `protected_cross` with learner seeds 11 and 12 and two held-out draws. The downloadable `networks.json` example runs six episodes. Neither exercise establishes an algorithm ranking.
 
 - **All learners (two seeds per shape, showing observed ranges):** Opening the full eight-run matched study in **Results** shows the mean and observed range across learner seeds `11, 12` for elapsed training time, time loss, arrivals, admissions, and scheduled vehicles alongside each shape's unique trainable parameter count.
 
@@ -132,7 +132,18 @@ In **Results**, JunctionRL displays trainable parameter count, elapsed training 
 
 When exporting held-out comparisons with **Export CSV ↓**, JunctionRL keeps all existing columns in order and appends five network-provenance and timing columns (`requested_policy_kwargs_json`, `effective_net_arch_json`, `effective_activation_fn`, `total_trainable_parameters`, `training_elapsed_s`) so exported tables preserve architecture identity beyond transient `Config A`–`Config D` labels.
 
-In **Study**, enter 6 as the alternative decision interval. At the same horizon, the two intervals schedule 12 and 18 requests per episode. To repeat the study with more learners enter 11, 12, 13. Name the draft and choose **Save draft**. Return through **Studies → Edit draft** in the same workspace. If the link has no matching source, reopen the original results. The Workbench will ask you to choose explicitly if the draft is unavailable. Accepting a proposed edit updates the draft only.
+### Compare networks on an imported junction
+
+Start a separate draft for this exercise. Keep the decision interval fixed throughout.
+
+1. [Import](#import-a-single-signalised-sumo-junction) `three.net.xml` **without** the route file. Set approach volumes and turn fractions under **Generated traffic**. Review the movements, save the junction and select **Use in Designer**.
+2. Keep PPO. Under **Study → Learners and traffic**, choose **Vary traffic**. Under **Compare one factor**, choose **Network architecture**, then **Compare four shapes with Tanh → Apply four shapes**.
+3. In **Saves and validation**, choose **Final only** for a short check. In **Review & jobs**, confirm that all four shapes use the same junction, timing and seed lists. Check the parameter counts shown for this junction. The input and output dimensions can differ from those on `protected_cross`.
+4. Stop at review, or [preview one variant offline](#6-preview-one-google-batch-job-offline). Previewing a variant submits no jobs. For a local comparison, approve the whole study and check arrivals and time loss together in **Results**.
+
+### Return to the timing comparison
+
+Reopen the original `protected_cross` demo. In **Study**, enter 6 as the alternative decision interval. At the same horizon, the two intervals schedule 12 and 18 requests per episode. To repeat the study with more learners enter 11, 12, 13. Name the draft and choose **Save draft**. Return through **Studies → Edit draft** in the same workspace. If the link has no matching source, reopen the original results. The Workbench will ask you to choose explicitly if the draft is unavailable. Accepting a proposed edit updates the draft only.
 
 ## 2. Verify the inputs and start
 
@@ -162,11 +173,11 @@ For a long study, start from **Research preset** or review the recording limit e
 | Controller | PPO on CPU, `traffic_v1` inputs, `queue_pln` reward |
 | Advanced parameters | `n_steps = 6`, requested `batch_size = 32` |
 | Training | 1,500 episodes, checkpoint every 5, learner 11, one worker |
-| Traffic | Training 101–106 in order, validation 23, evaluation 24 and 25 |
+| Traffic | Choose **Repeat a fixed set** every 6 episodes. Under **Advanced seeds**, check training 101–106 in order, validation 23, evaluation 24 and 25. |
 | Recording | Research every episode, no explicit cap |
 | Comparison | Baseline only, no alternative interval |
 
-This schedules 600 decisions per episode and 900,000 across training. A PPO rollout contains six decisions in this example. The requested batch of 32 cannot fit. The learner uses the six available samples for a minibatch. This is a stress case, not a tuning recommendation. Adding workers will not split the single learner. With five episodes between checkpoints, the first recoverable save is at 3,000 decisions. All 300 checkpoints are validated during the run only if you choose **Every saved checkpoint**; choosing **Periodic** or **Final only** reduces scheduled validation while keeping all 300 checkpoints available for local **Score saved checkpoints** later. These counts describe the workload, not elapsed time or total disk usage.
+Those six schedules repeat 250 times each. For a different draw every episode, choose **Vary traffic** and check the generated lists. Either way, this schedules 600 decisions per episode and 900,000 across training. A PPO rollout contains six decisions in this example. The requested batch of 32 cannot fit. The learner uses the six available samples for a minibatch. This is a stress case, not a tuning recommendation. Adding workers will not split the single learner. With five episodes between checkpoints, the first recoverable save is at 3,000 decisions. With **Every saved checkpoint**, one validation draw per checkpoint gives 300 scores. The verified final score leaves 299 additional simulations. For fewer simulations, choose **Final only** or a longer **Periodic** interval. You can still use **Score saved checkpoints** locally later. These counts describe the workload, not elapsed time or total disk usage.
 
 ## 3. Follow a job and recover an interruption
 
@@ -234,7 +245,7 @@ Use the file that matches your purpose.
 
 **Export definition** saves a portable planning file. On another installation with the same package version choose **Home → Import definition → Check definition file**, inspect any differences and choose **Open as new draft**. The new draft starts with one local worker. Changing the worker count preserves the definition ID. Reordering the seeds changes the ID because the order can affect training. The resolved plan documents the workload. Keep the explicit seed lists when reproducing a study. A count-based sweep generates new seeds. To share measured evidence, separately copy the completed run directory.
 
-![Offline deployment dialog for one explicit training variant](gui/offline.png)
+![Earlier offline deployment dialog for one explicit training variant](gui/offline.png)
 
 Choose **Export deployment plan**, select Google Cloud Batch or Slurm and a variant, then choose **Prepare ZIP** and download the archive. Repeat for each variant. Inspect the explicit YAML and recipe before use. No credentials are required and nothing is submitted. Resource choices and deployment instructions are covered in the [deployment guide](deployment.md).
 
@@ -248,7 +259,7 @@ Start the workbench with the preview option enabled.
 junctionrl-gui --workspace my-study --batch-preview
 ```
 
-1. Open the starter study in **Designer**. Keep the nine-second interval for the first variant and add a second with a six-second interval. Go to review and choose **Review Batch**.
+1. Open the starter study in **Designer**. Keep the nine-second interval for the first variant and add a second with a six-second interval. Go to review and choose **Review Google Batch**.
 2. Select the second option, **Variant 1**, and confirm the interval reads **6 s**. The first option is **Baseline**, so the receipt counts your selection as variant 2. Use the fictional identifiers below for this exercise. Keep passwords, tokens and key files out of the form.
 3. Choose **Prepare review**. Expand **Reviewed YAML and deployment files**. Compare the ordered seed lists with `config.yaml`. Inspect `job.json` for the worker resources, time limit and destination. This step writes a journal under the workspace's `batch` directory. It never uploads the files.
 4. Close the browser, reopen the same workspace with the preview option and find **Batch history** under **Execution**. An unchanged review reuses its job identifier. A change of variant or target requires a separate review.

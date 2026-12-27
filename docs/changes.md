@@ -1,5 +1,17 @@
 # Changes and migration
 
+## JunctionRL 0.6.7
+
+- Workbench review and results now flag repeated traffic when a junction uses a fixed route file. To vary departures, [import the network without routes](gui.md#compare-networks-on-an-imported-junction) and supply approach volumes and turn fractions.
+- The comparison table labels different XML sources instead of printing entire files. [Exported bundles still contain the original XML](troubleshooting.md#why-does-batch-ask-to-transfer-my-junction-again), including comments.
+- The neural network preview now explains why it cannot display an out-of-range initial log standard deviation. This fixes a preview failure on very large integers.
+- The [runner reference](runner-reference.md) now counts verified final validation scores once. The `research` preset schedules 43,200 simulated seconds of validation across three learners. The scoring schedule itself is unchanged.
+- Training recovery and supplemental scoring share the same compatibility check for legacy occupancy measurements. Batch review and approval now use a shared function to verify the plan digest.
+
+### Upgrading
+
+Finish or recover active jobs with the version that started them. Then [install 0.6.7](install.md) in a fresh virtual environment. Existing workspaces and drafts require no conversion. Keep the original installation available for unfinished studies.
+
 ## JunctionRL 0.6.6
 
 You can now [import one signalised SUMO junction](gui.md#import-a-single-signalised-sumo-junction), inspect its movements and reuse it in studies. The source archive includes three-arm and skewed four-arm examples under `examples/junctions/`.

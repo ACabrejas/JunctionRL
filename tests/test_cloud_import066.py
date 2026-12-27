@@ -2,23 +2,15 @@
 
 from copy import deepcopy
 import json
-import subprocess
 
 import pytest
 
 from junctionrl.deployment import budget, build_plan, operator, readiness, study
 from test_deployment_import066 import imported_config
-from test_deployment_operator import FakeCloud, TARGET, approval
+from test_deployment_operator import FakeCloud, TARGET, approval, offline_batch
 
 
-@pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    def forbidden(*args, **kwargs):
-        pytest.fail("Unexpected command, worker or provider access.")
-
-    monkeypatch.setattr(subprocess, "Popen", forbidden)
-    monkeypatch.setattr(operator, "_gcloud", forbidden)
-    monkeypatch.setattr(readiness, "active_account", forbidden)
+pytestmark = pytest.mark.usefixtures("offline_batch")
 
 
 def sweep_task(config, label):

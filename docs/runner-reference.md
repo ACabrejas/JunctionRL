@@ -14,10 +14,11 @@ If you are setting up your first experiment—or scaling up from a smoke test—
 junctionrl preset
 ```
 
-JunctionRL provides two presets:
+JunctionRL provides three presets.
 
-- **`demo`** — One CPU PPO learner (`policy_seeds: [11]`), six 108-second episodes on `protected_cross` (`decision_s: 9`, `n_steps: 6`, `batch_size: 6`), one validation draw, two held-out draws, and a 1 MB recording cap. Use it to check the workflow and inspect decisions, not to judge policy quality.
-- **`research`** — Three CPU PPO learners (`policy_seeds: [41, 42, 43]`), 64 episodes of 900 seconds (`decision_s: 9`, `n_steps: 128`, `batch_size: 32`), a physical-time `interval_reward` (`objective: queue`, `discount_s: 300`, giving `gamma ≈ 0.9704` and a ~207.9 s half-life), 64 distinct training draws, four validation draws, and eight held-out draws.
+- **`demo`** — One CPU PPO learner (`policy_seeds: [11]`), six 108-second episodes on `protected_cross` (`decision_s: 9`, `n_steps: 6`, `batch_size: 6`), a save every two episodes, one validation draw on the final checkpoint, two held-out draws and a 1 MB recording cap. Use it to check the workflow and inspect decisions, not to judge policy quality.
+- **`research`** — Three CPU PPO learners (`policy_seeds: [41, 42, 43]`), 64 episodes of 900 seconds (`decision_s: 9`, `n_steps: 128`, `batch_size: 32`), a physical-time `interval_reward` (`objective: queue`, `discount_s: 300`, giving `gamma ≈ 0.9704` and a ~207.9 s half-life), 64 distinct training draws, four validation draws at each of four checkpoints, and eight held-out draws.
+- **`tempe_i744`** — One PPO learner trains on two 300-second [Tempe intersection](benchmark-tempe.md) windows (30 and 31), with one-second decisions. Window 40 is reserved for validation and windows 50–52 for evaluation. Each window starts empty.
 
 Export a preset to a new YAML file (`--output` refuses to overwrite an existing file), edit the settings you want to test, and preview the effective exposure before starting SUMO:
 
@@ -31,7 +32,7 @@ Read four parts of the JSON preview before launching:
 1. **`exposure.learning`** — Check `rollout_decisions`, `configured_batch_size`, `effective_batch_size`, `first_eligible_training_boundary_decisions`, and `training_calls_per_learner`. With `demo`, one learner runs 72 decisions across 12 training calls (`effective_batch_size: 6`). If you configure PPO with `n_steps: 6` and `batch_size: 32` on this single-environment runner, the preview reports `effective_batch_size: 6` and warns that the rollout produces a smaller minibatch than configured. For off-policy methods, check `zero_training_calls_possible` so a short run does not finish before warm-up ends.
 2. **`exposure.training` and `exposure.checkpoints`** — Compare `requested_episodes_per_learner` against `completed_episodes_per_learner` and `overshoot_decisions_per_learner`, and check `checkpoints.boundaries` for partial episodes (for example, `research` saves at rollouts 13 and 38 with `partial_episode_decisions: 64`). When decision count depends on actions (such as `single_cross`), unknown counts stay `null`.
 3. **`exposure.discount` and `exposure.reward`** — Confirm whether discounting is `per_decision` (`demo`: `gamma = 0.99`, half-life ~620.7 s at 9 s holds) or `physical_time_linked` (`research`: `discount_s = 300`, half-life ~207.9 s), and confirm the reward's units and aggregation.
-4. **`exposure.validation` and `exposure.evaluation`** — Check how many extra episodes validation (including retained checkpoints) and held-out baselines (`fixed` and `queue`) add beyond training. On `research`, 172,800 simulated training seconds are followed by 54,000 validation seconds (with retained checkpoints) and 36,000 evaluation seconds.
+4. **`exposure.validation` and `exposure.evaluation`** — Check how many extra episodes validation (including retained checkpoints) and held-out baselines (`fixed` and `queue`) add beyond training. For `research`, budget 172,800 simulated seconds for training, 43,200 for validation and 36,000 for evaluation. Four checkpoints × three learners × four validation draws give 48 episodes of 900 seconds each. Training covers the 12 final scores. With verified final results, `validate-checkpoints` runs only the remaining 36 episodes.
 
 Once the preview matches the experiment you intend to run, execute the full local pipeline in a fresh directory:
 

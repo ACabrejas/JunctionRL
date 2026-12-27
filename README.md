@@ -25,7 +25,7 @@
 
 **JunctionRL** is a Python toolkit and local browser workbench for reproducible **traffic signal control** and **reinforcement learning** experiments in [SUMO](https://eclipse.dev/sumo/).
 
-Most RL traffic-control scripts blur what an agent *requests* with what the signals *actually display*. JunctionRL enforces real signal clocks, evaluates learners against conventional baselines on **identical scheduled routes** while reporting traffic service alongside congestion, and records auditable decision histories you can inspect, rescore under new rewards, train offline learners on, or drive cleanly from an external AI assistant—without restarting the simulator.
+JunctionRL records both the signal stage an agent requests and the lights drivers actually see. Compare a learner with conventional controllers on the same scheduled routes, check how many vehicles entered and finished, and inspect individual decisions. You can rescore a recording under a different reward or train an offline learner without running SUMO again.
 
 [![JunctionRL Decision Inspector comparing Requested Stage 7 (W split) against Executed Stage 1 (E–W through and right), showing 3 s remaining minimum green, 3 s amber, and 3 s all-red filling the 9 s interval](assets/decision-detail.png)](docs/gui.md#4-inspect-the-result)
 
@@ -46,32 +46,25 @@ Most RL traffic-control scripts blur what an agent *requests* with what the sign
 
 ## Installation
 
-Requires **Python 3.10+** (**Python 3.11** is the tested reference version on Windows and Linux) inside a virtual environment—see [docs/install.md](docs/install.md#prepare-python) for venv commands.
+Use Python 3.10 or later. To train locally in the browser Workbench, [create a virtual environment](docs/install.md#prepare-python) with Python 3.11, activate it and install the following package.
 
 ```sh
-# 1. Core library only (zero dependencies: clocks, demand, reward catalogue, offline dataset audit)
-python -m pip install junctionrl
-
-# 2. SUMO 1.29.0 + Gymnasium environments (lightweight simulation, no PyTorch)
-python -m pip install "junctionrl[gymnasium]"
-
-# 3. Local browser workbench (design studies, inspect saved runs & export cluster plans—no simulator)
-python -m pip install "junctionrl[gui]"
-
-# 4. Full workbench + SUMO + online RL training (installs SUMO, Stable-Baselines3 & PyTorch; trains on CPU by default)
 python -m pip install "junctionrl[gui,experiment]"
 ```
 
-**Installing from a source checkout (including before a new release reaches PyPI):** run `python -m pip install -e ".[gui,experiment]"` (or `.[gymnasium]`, `.[gui]`, `.[experiment]`) in the directory containing `pyproject.toml`.
+This installs SUMO, Stable-Baselines3 and PyTorch. On Linux, the default PyTorch download can include several GB of GPU libraries. For a CPU-only installation, run `python -m pip install "torch>=2.6,<3" --index-url https://download.pytorch.org/whl/cpu` **before** installing JunctionRL.
 
-> **Download size note:** `[experiment]`, `[advanced]`, and `[batch]` install `torch`. On Linux, PyPI serves multi-GB CUDA wheels by default; pre-install CPU-only PyTorch first (`python -m pip install "torch>=2.6,<3" --index-url https://download.pytorch.org/whl/cpu`) if you do not need GPU wheels.
+For a source checkout, run `python -m pip install -e ".[gui,experiment]"` in the directory containing `pyproject.toml`.
 
 <details>
 <summary><strong>All optional extras &amp; verification commands</strong></summary>
 
 | Install command | What it adds |
 | --- | --- |
-| `python -m pip install "junctionrl[sumo]"` | `eclipse-sumo`, `sumo-data`, `traci`, and Windows in-process `libsumo` (all pinned to `1.29.0`) |
+| `python -m pip install junctionrl` | Core library with no dependencies for signal clocks, demand, reward catalogue and dataset audits |
+| `python -m pip install "junctionrl[gui]"` | Local Workbench for designing studies, inspecting runs and exporting plans without installing the simulator |
+| `python -m pip install "junctionrl[gymnasium]"` | SUMO and Gymnasium environments without PyTorch |
+| `python -m pip install "junctionrl[sumo]"` | `eclipse-sumo`, `sumo-data`, `sumolib`, `traci`, and Windows in-process `libsumo` (all pinned to `1.29.0`) |
 | `python -m pip install "junctionrl[experiment]"` | `[gymnasium]` plus `stable-baselines3`, `torch`, `PyYAML`, `tensorboard`, and `psutil` |
 | `python -m pip install "junctionrl[advanced]"` | `[experiment]` plus `sb3-contrib` (`trpo`, `maskable_ppo`, `recurrent_ppo`, `qrdqn`) |
 | `python -m pip install "junctionrl[batch]"` | `torch` for CPU offline RL (`bc`, `fqi`, `cql`, `bcq`, `iql`, `fqe`) |
@@ -99,10 +92,10 @@ Requires `"junctionrl[gui,experiment]"` to train locally, or `"junctionrl[gui]"`
 junctionrl-gui --workspace my-study
 ```
 
-1. On **Home**, choose **Start with demo** (or select the `research` or `tempe_i744` preset, or import a saved JSON draft/definition).
-2. In **Studies → Designer**, use the grouped sections (**Scenario**, **Controller**, **Study**) to inspect signal stages, provider defaults vs. overrides, linked physical-time rewards, seeds, reference controllers, and recording settings. Any validation issue jumps directly to its setting.
-3. Open **Review & jobs** to inspect **Study review** (readable baseline recap, workload, capacity, and resolved JSON) before confirming one local CPU run or exporting an offline Batch/Slurm ZIP.
-4. Follow live per-seed episode progress against saved checkpoints in **Execution**, compare held-out service and congestion with configuration diffs and learning curves in **Results** (following a selected held-out draw from **Compare** into **Final evaluation**), and trace requested vs. executed signal intervals in **Inspector**.
+1. On **Home**, choose **Start with demo**. To use your own network, follow the [single-junction import guide](docs/gui.md#import-a-single-signalised-sumo-junction).
+2. In **Studies → Designer**, check signal stages under **Scenario**, the learner and its network under **Controller**, and traffic seeds, validation and recording under **Study**.
+3. Open **Review & jobs**. Check the workload and reference controllers, then confirm a local CPU run. You can also export a Batch or Slurm bundle without submitting a job.
+4. Follow progress in **Execution**. In **Results**, compare service and congestion on held-out traffic. Open **Inspector** to see when a requested stage actually turned green.
 
 Opening a finished run folder (`junctionrl-gui runs/preset-demo`) needs neither SUMO nor the trained model. See the [Workbench guide](docs/gui.md).
 
@@ -175,7 +168,7 @@ In Python, call `junctionrl.study.discover()` (which includes an editable `examp
 
 `junctionrl-gui` serves a private loopback (`127.0.0.1`) interface organised into **six primary views** for **Home**, **Studies**, **Execution**, **Results**, **Notebook** and **Settings**.
 
-[![JunctionRL Workbench Designer showing protected_cross stages, directional demand profiles, and live simulated-time Study Budget](docs/gui/designer.png)](docs/gui.md#1-design-a-short-experiment)
+[![Historical 0.6.0 JunctionRL Workbench Designer showing protected_cross stages, directional demand profiles, and live simulated-time Study Budget](docs/gui/designer.png)](docs/gui.md#1-design-a-short-experiment)
 
 - **Home, Studies & Designer** — Start from `demo`, `research`, or `tempe_i744` presets, **Import SUMO junction** (single vehicle-only signalised intersection with **Import → Review → Save** and portable SHA-256 bundles), or import/export local JSON drafts and portable `junctionrl-definition.json` studies (imported definitions open as independent one-worker drafts). Semantic grouped sections with a compact index separate **Scenario**, **Controller** (distinguishing algorithm defaults from saved overrides, with a live **Neural network** editor and parameter preview plus linked physical-time rewards), and **Study** (up to five alternatives including **Network architecture** comparisons, disjoint seeds, reference controllers, paired detector dropout, optional recording caps, and workers). A focused error summary jumps straight to invalid settings, reopening saved drafts revalidates stale revisions (offering **Compare with saved draft** for dirty conflicts or **Draft unavailable** when missing), and **Review & jobs** pairs **Study review**'s readable baseline recap and direct edit links with the shared study preview, capacity checks, and resolved JSON before launch.
 - **Execution (local queue, progress & Batch)** — Approved local jobs run in queue order with per-seed episode-fraction progress shown separately from committed checkpoints, explicit state explanations (`queued`, `waiting`, `stale`, `interrupted`, `cancelling`), independent log-tail scrolling, duplicate-confirmation protection within one server (**Check job** recovery), identity-confirmed cancellation modals, explicit recovery (including linked-copy recovery when a saved recording cap blocks resume), **Inspect study** for external-agent runs, offline Batch/Slurm ZIP export, and separate **Batch history** showing **Saved settings revision**, pinned or `Unknown` archive generations, transfer-charge warnings, and distinct reconcile, refresh, cancel, retrieve, verify, and import actions.
@@ -244,7 +237,7 @@ Run `junctionrl algorithms` (works in a zero-dependency install) to inspect the 
 ```python
 from junctionrl.offline import OfflineData
 
-data = OfflineData(["runs/preset-demo/policies/11/experience"])  # recorded by Quick start #3
+data = OfflineData(["runs/preset-demo/policies/11/experience"])  # recorded by Quick start #2
 split = data.split(seed=314, validation=0.2, held_out=0.25)
 if "queue_mean" in data.available_rewards():
     rows = list(data.transitions(reward="queue_mean", projection="queues_stage", families=split.train))
@@ -259,7 +252,9 @@ if "queue_mean" in data.available_rewards():
 - **Storage inspection, sweeps & resource planning** — Inspect run disk usage and review TensorBoard log cleanup (`junctionrl storage --run RUN`), estimate runtime and disk budgets (`python -m junctionrl.estimate`), run multi-worker local sweeps (`python -m junctionrl.sweep`), and build multi-run HTML comparison dashboards (`python -m junctionrl.experiments.dashboard`). New local research recordings omit an implicit byte cap and rely on per-volume free-space checks (`JUNCTIONRL_LOCAL_RESERVE_BYTES`, default `512 MiB` on output and temporary volumes, active even with recording off); explicit caps remain optional.
 - **Google Cloud Batch, Slurm & cloud spending controls** — Export self-contained offline scheduler bundles with SHA-256 verification via `junctionrl-deploy` or the workbench without cloud credentials. Ordinary Workbench startup stays disconnected with **Settings → Cloud → Allow cloud spending** defaulting **OFF** (persisted per workspace and checked across GUI, CLI, and Python), blocking all new billable staging, submissions, retries, and credit-funded jobs while keeping local studies, offline preview (`--batch-preview`), history, and cancellation available. From **Settings → Cloud**, an operator can explicitly connect a user-owned Google Cloud Batch session using existing `gcloud` sign-in, run readiness preflight checks, review one CPU variant with an optional `wall_time_limit_seconds` override (`1..1,209,600 s`), bounded learner concurrency (`1..8`), scratch/retrieval bounds, and a per-investigation cap (`EUR`, `GBP`, or `USD`, default zero), and discover/verify generation-pinned archives under the approved attempt. Live Batch controls remain **experimental** and distinct from the spending switch ([docs/cloud-budget.md](docs/cloud-budget.md), [docs/deployment.md](docs/deployment.md)).
 
-[![Workbench Settings → Cloud screen showing Allow cloud spending saved Off, currency and maximum cloud spend per investigation fields, and guidance that local studies and offline previews remain available](docs/gui/cloud-settings.png)](docs/cloud-budget.md)
+The image below shows the 0.6.0 spending controls. For the current workflow, see [Connect Google Cloud](docs/gui.md#connect-google-cloud-and-set-the-workspace-policy) and the [workspace allowance screen](docs/gui/cloud-allowance.png).
+
+[![Historical Workbench Settings → Cloud screen showing Allow cloud spending saved Off, currency and maximum cloud spend per investigation fields, and guidance that local studies and offline previews remain available](docs/gui/cloud-settings.png)](docs/cloud-budget.md)
 
 ---
 
@@ -304,7 +299,7 @@ JunctionRL began from doctoral research on traffic signal control and is maintai
 @software{cabrejas_egea_junctionrl,
   author  = {Cabrejas Egea, Alvaro},
   title   = {JunctionRL},
-  version = {0.6.6},
+  version = {0.6.7},
   year    = {2026},
   doi     = {10.5281/zenodo.25671365},
   url     = {https://github.com/ACabrejas/JunctionRL}

@@ -2,11 +2,10 @@
 // Uses the same isolated Workbench and package binding as the other Edge journeys.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const { readFile } = require('node:fs/promises');
 const { execFileSync } = require('node:child_process');
 const { expect: baseExpect } = require('playwright/test');
-const { startWorkbench, field, reviewButton, assertReflow, fixtureScript, pythonEnv } = require('./guiHarness.cjs');
+const { zoomEdge, captureFrame, startWorkbench, field, reviewButton, assertReflow, fixtureScript, pythonEnv } = require('./guiHarness.cjs');
 const expect = baseExpect.configure({timeout: 7000});
 const limit = {timeout: 60000};
 const section = (page,index) => page.locator('[data-page="'+index+'"]');
@@ -24,14 +23,13 @@ async function start(t,options={width:1366,height:1024}) {
   return fixture;
 }
 
-async function capture(page,name,selector,block='start') {
+async function capture(page,name,selector,block='start',zoom) {
   await expect(page.locator('#d-aside')).not.toHaveAttribute('aria-busy','true');
   await assertReflow(page);
-  if (!process.env.JUNCTIONRL_SHOTS) return;
+  if (!process.env.JUNCTIONRL_SHOTS&&!zoom) return;
   const anchor=page.locator(selector).first();
   await expect(anchor).toBeVisible();
-  await anchor.evaluate((el,block)=>el.scrollIntoView({block,behavior:'instant'}),block);
-  await page.screenshot({path:path.join(process.env.JUNCTIONRL_SHOTS,'network-'+name+'.png'),animations:'disabled'});
+  await captureFrame(page,'network-'+name,zoom,anchor,block);
 }
 
 async function download(page,selector) {
@@ -121,19 +119,8 @@ test('Network journey: independent actor and value paths, relink decision, reset
 });
 
 async function keyboardLayout(t,nativeZoom) {
-  const {page,context,assertNoExecution,url}=await start(t,{width:320,height:880,nativeZoom});
-  if (nativeZoom) {
-    const before=await page.evaluate(()=>innerWidth);
-    const worker=context.serviceWorkers().find(w=>w.url().startsWith('chrome-extension:'))||
-      await context.waitForEvent('serviceworker',{timeout:5000});
-    const zoom=await worker.evaluate(async origin=>{
-      const tab=(await chrome.tabs.query({})).find(tab=>tab.url.startsWith(origin));
-      await chrome.tabs.setZoom(tab.id,2);
-      return chrome.tabs.getZoom(tab.id);
-    },url);
-    assert.equal(zoom,2);
-    await expect.poll(()=>page.evaluate(()=>innerWidth)).toBe(Math.ceil(before/2));
-  }
+  const {page,assertNoExecution}=await start(t,{width:320,height:880,nativeZoom});
+  const zoom=nativeZoom?await zoomEdge(page):null;
   const visibleFocus=async input=>{
     await expect(input).toBeFocused();
     await expect(input).toBeInViewport();
@@ -153,7 +140,7 @@ async function keyboardLayout(t,nativeZoom) {
   await expect(page.locator('#runLocal')).toHaveCount(0);
   await page.locator('#d-error-list button').first().press('Enter');
   await visibleFocus(first);
-  await capture(page,nativeZoom?'zoom-correction':'mobile-correction','#networkEditor .net-row input','center');
+  await capture(page,nativeZoom?'zoom-correction':'mobile-correction','#networkEditor .net-row input','center',zoom);
   await page.keyboard.type('128');
   await expect(page.locator('#d-error-list button')).toHaveCount(0);
   await expect(preset(page)).toHaveValue('custom');
@@ -166,7 +153,7 @@ async function keyboardLayout(t,nativeZoom) {
   await expect(stack(page).locator('.net-row')).toHaveCount(3);
   await move(2,/remove/i).press('Enter');
   await visibleFocus(units(page,1));
-  await capture(page,nativeZoom?'zoom-removed':'mobile-removed','#networkEditor input:focus','center');
+  await capture(page,nativeZoom?'zoom-removed':'mobile-removed','#networkEditor input:focus','center',zoom);
   assert.deepEqual(await widths(page),[128,64]);
   if (!nativeZoom) await capture(page,'mobile','#networkPreview');
   await page.locator('#undoDraft').press('Enter');
@@ -305,6 +292,19 @@ async function syntheticResults(page,url,variants,networks) {
   assert.match(labels[0],/Tanh/);
   assert.match(labels[1],/ELU/);
   assert.doesNotMatch(labels[1],/Tanh/);
+  const fixed=await page.evaluate(input=>{
+    input.forEach(({config},i)=>config.environment.imported={sha256:String(i).repeat(64),
+      netXml:'<net id="'+i+'"/>',routesXml:'<routes id="'+i+'"/>',review:{demand:{mode:'fixed'}}});
+    const panel=document.createElement('section');
+    window.renderComparison(panel,input);
+    return {summary:window.networkResults(input),comparison:panel.textContent,
+      changes:panel.querySelector('.cmp-config').textContent};
+  },runs.slice(0,2));
+  assert.match(fixed.summary,/Fixed schedule · repeated traffic/);
+  assert.match(fixed.comparison,/Different junction bundles/);
+  assert.doesNotMatch(fixed.comparison,/separate demand draws/);
+  assert.match(fixed.changes,/Source XML 2/);
+  assert.doesNotMatch(fixed.changes,/<net |<routes /);
 }
 
 test('Network journey: four matched shapes hold Tanh and all other settings fixed through Review and Results',limit,async t=>{

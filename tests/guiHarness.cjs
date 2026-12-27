@@ -220,4 +220,67 @@ async function assertReflow(page) {
   assert.ok(widths.document <= widths.viewport + 1, JSON.stringify(widths));
 }
 
-module.exports = {gui, pythonEnv, fixtureScript, startWorkbench, field, navigate, reviewButton, help, assertReflow};
+async function zoomEdge(page) {
+  const dimensions=()=>page.evaluate(()=>[innerWidth,innerHeight,devicePixelRatio,visualViewport.scale]);
+  const before=await dimensions(), context=page.context();
+  const worker=context.serviceWorkers().find(w=>w.url().startsWith('chrome-extension:'))||
+    await context.waitForEvent('serviceworker',{timeout:5000});
+  const [id,initial,zoom]=await worker.evaluate(async url=>{
+    const tab=(await chrome.tabs.query({})).find(tab=>tab.url===url);
+    const initial=await chrome.tabs.getZoom(tab.id);
+    await chrome.tabs.setZoom(tab.id,2);
+    return [tab.id,initial,await chrome.tabs.getZoom(tab.id)];
+  },page.url());
+  assert.deepEqual([initial,zoom],[1,2]);
+  const expected=[Math.ceil(before[0]/2),Math.ceil(before[1]/2),2,1];
+  await page.waitForFunction(([w,h])=>innerWidth===w&&innerHeight===h,expected,{timeout:7500});
+  assert.deepEqual(await dimensions(),expected);
+  console.log(JSON.stringify({before,initial,zoom}));
+  return {worker,id,before:before[0]};
+}
+
+// The ordinary Playwright viewport can return a flat background in native Edge
+// zoom mode. Capture the foreground compositor surface and check decoded pixels.
+async function captureFrame(page,name,zoom,anchor,block='center') {
+  await page.bringToFront();
+  if(anchor)await anchor.evaluate((el,block)=>el.scrollIntoView({block,behavior:'instant'}),block);
+  await page.evaluate(async()=>{
+    await document.fonts.ready;
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+  });
+  await assertReflow(page);
+  if(!process.env.JUNCTIONRL_SHOTS&&!zoom)return;
+  const session=await page.context().newCDPSession(page);
+  const {data}=await session.send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
+  await session.detach();
+  const stats=await page.evaluate(async base64=>{
+    const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+    const image=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+    const {width,height}=image;
+    const ctx=new OffscreenCanvas(width,height).getContext('2d');
+    ctx.drawImage(image,0,0);
+    image.close();
+    const rgba=ctx.getImageData(0,0,width,height).data;
+    let dark=0,light=0;
+    for(let i=0;i<rgba.length;i+=16){
+      if(rgba[i]<100&&rgba[i+1]<110&&rgba[i+2]<130)dark++;
+      if(rgba[i]>230&&rgba[i+1]>230&&rgba[i+2]>230)light++;
+    }
+    return {width,height,dark,light,visibility:document.visibilityState,
+      cssWidth:innerWidth,cssHeight:innerHeight,dpr:devicePixelRatio,focus:document.activeElement?.id};
+  },data);
+  assert.equal(stats.visibility,'visible');
+  assert.ok(stats.dark>100&&stats.light>100,JSON.stringify(stats));
+  assert.equal(stats.width,stats.cssWidth*stats.dpr);
+  if(zoom){
+    stats.zoom=await zoom.worker.evaluate(id=>chrome.tabs.getZoom(id),zoom.id);
+    assert.equal(stats.zoom,2);
+    assert.equal(stats.dpr,2);
+    assert.equal(stats.cssWidth,Math.ceil(zoom.before/2));
+  }
+  console.log(JSON.stringify({frame:name,...stats}));
+  if(process.env.JUNCTIONRL_SHOTS)
+    await writeFile(path.join(process.env.JUNCTIONRL_SHOTS,name+'.png'),Buffer.from(data,'base64'));
+}
+
+module.exports = {zoomEdge, captureFrame, gui, pythonEnv, fixtureScript, startWorkbench, field, navigate, reviewButton, help, assertReflow};

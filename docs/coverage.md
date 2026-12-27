@@ -22,6 +22,8 @@ Before a release, run the full suite with the relevant optional dependencies. Bu
 
 Some checks need a specific platform or a previously completed disposable run. Record which ones ran. A missing fixture should never trigger a new training campaign or require access to a researcher's workspace. The simulated deployment checks cover request handling and recovery. Live infrastructure requires separate authorisation.
 
+When checking an upgrade, keep the original run intact. Open a saved test run in Results and compare the learner seeds, ordered traffic draws, checkpoint selection and held-out rows with the saved manifest and report. A matching count can hide a different order. For [imported junctions](junctions.md), also compare the bundle digest and the source phases. For a [matched comparison](study.md), check every variant against its own saved settings. A fresh preview can receive a new identifier after an upgrade. It does not renew the original approval.
+
 ## Source map
 
 Module names below are relative to `junctionrl`. For example, `junction_env` corresponds to `src/junctionrl/junction_env.py`. Test names are relative to `tests/`. Run a row with a command such as `python -m pytest -q tests/test_stages.py`. Internal helper modules appear here so that a change to the public interface can be traced to the relevant implementation.

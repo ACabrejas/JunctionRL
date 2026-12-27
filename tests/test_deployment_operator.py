@@ -27,6 +27,18 @@ SWEEP = dict(root="local", seed=1234, tasks=[
 ARCHIVE = "artifacts-" + "1" * 32 + ".tar.gz"
 
 
+@pytest.fixture
+def offline_batch(monkeypatch):
+    """Forbid real command and account access in offline review tests."""
+    def forbidden(*args, **kwargs):
+        pytest.fail("Offline Batch review cannot access an account or start a process")
+
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(batch, "_gcloud", forbidden)
+    monkeypatch.setattr(batch.readiness, "active_account", forbidden)
+
+
 class FakeCloud:
     """Simulate gcloud with the real command argument lists and local files."""
 

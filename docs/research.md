@@ -15,7 +15,7 @@ For planning and interpretation by an external AI agent, use the [study interfac
 Install the [workbench and experiment dependencies](install.md) in a Python environment of their own. To write notes and review proposals without training, the `gui` extra is sufficient. The following commands also install the software needed for the optional local run.
 
 ```sh
-python -m pip install "junctionrl[gui,experiment]==0.6.6"
+python -m pip install "junctionrl[gui,experiment]==0.6.7"
 junctionrl-gui --workspace signal-study
 ```
 
@@ -104,7 +104,7 @@ Only served requests enter the mean. For each learner the workbench adds the wai
 
 Choose **Vehicle time loss · held-out** if the question concerns the vehicles. The unit is vehicle-seconds of total time loss per held-out traffic draw. The workbench averages draws within each learner. Check how many vehicles entered and finished their journeys in the [evaluation report](reports.md). A setting that admits fewer vehicles can accumulate less time loss.
 
-Validation scores the retained checkpoints. The ordinary local workflow evaluates the final checkpoint. Validation traffic supplies neither measurement. If you want to change the question, update your note before previewing the study.
+Validation scores the checkpoints selected under **Saves and validation**. The ordinary local workflow uses the final checkpoint on held-out traffic for the outcome comparison. If you want to change the question, update your note before previewing the study.
 
 ## 4. Review the plan
 

@@ -28,7 +28,7 @@ from .progress import TrainingProgress
 from .scoring import finish_progress, scheduled_targets, score_pairs
 from .recording import TrainingDataset, TrainingRecorder
 from .storage import (
-    SCHEMA_VERSION, latest_checkpoint, load_replay, lock_run, manifest, policy_directory, read_json,
+    SCHEMA_VERSION, incompatible_occupancy_scale, latest_checkpoint, load_replay, lock_run, manifest, policy_directory, read_json,
     runtime, save_checkpoint, source_revision, validate_measurements, verified_model_digest, write_json,
 )
 from .traffic import _environment as make_environment
@@ -498,12 +498,9 @@ def train(run, config, *, workers=1):
 def _continuation_config(run):
     document = manifest(run)
     config = document["config"]
-    if document["runtime"].get("lane_occupancy_unit") != "fraction":
-        recording = config["training"].get("recording") or {}
-        if (config["environment"]["reward"] == "downstream_occupancy"
-                or recording.get("profile") == "diagnostic"):
-            raise ValueError("Earlier runs used a different downstream occupancy scale. "
-                             "Keep the original records and start a new run.")
+    if incompatible_occupancy_scale(config, document["runtime"]):
+        raise ValueError("Earlier runs used a different downstream occupancy scale. "
+                         "Keep the original records and start a new run.")
     return config
 
 

@@ -4,9 +4,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const {readFile,writeFile} = require('node:fs/promises');
+const {readFile} = require('node:fs/promises');
 const {expect:baseExpect} = require('playwright/test');
-const {startWorkbench,reviewButton,field,assertReflow} = require('./guiHarness.cjs');
+const {zoomEdge,captureFrame,startWorkbench,reviewButton,field} = require('./guiHarness.cjs');
 const expect=baseExpect.configure({timeout:7500});
 const limit={timeout:60000};
 const examples=path.join(__dirname,'../examples/junctions');
@@ -61,51 +61,10 @@ async function verifyStage(page,index,expected){
   assert.deepEqual(actual,expected);
 }
 
-// The ordinary Playwright viewport can return a flat background in native Edge
-// zoom mode. Capture the foreground compositor surface and check decoded pixels.
-async function capture(h,name,anchor,zoom) {
-  const {page,context}=h;
-  await page.bringToFront();
-  if(anchor)await anchor.evaluate((el,zoom)=>el.scrollIntoView({block:zoom?'start':'center',behavior:'instant'}),!!zoom);
-  await page.evaluate(async()=>{
-    await document.fonts.ready;
-    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
-  });
-  await assertReflow(page);
+async function capture({page},name,anchor,zoom) {
+  await captureFrame(page,'junction-'+name,zoom,anchor,zoom?'start':'center');
   if(await dialog(page).isVisible())
     assert(await dialog(page).evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Wizard overflows');
-  if(!process.env.JUNCTIONRL_SHOTS&&!zoom)return;
-  const session=await context.newCDPSession(page);
-  const {data}=await session.send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
-  await session.detach();
-  const stats=await page.evaluate(async base64=>{
-    const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
-    const image=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
-    const {width,height}=image;
-    const ctx=new OffscreenCanvas(width,height).getContext('2d');
-    ctx.drawImage(image,0,0);
-    image.close();
-    const rgba=ctx.getImageData(0,0,width,height).data;
-    let dark=0,light=0;
-    for(let i=0;i<rgba.length;i+=16){
-      if(rgba[i]<100&&rgba[i+1]<110&&rgba[i+2]<130)dark++;
-      if(rgba[i]>230&&rgba[i+1]>230&&rgba[i+2]>230)light++;
-    }
-    return {width,height,dark,light,visibility:document.visibilityState,
-      cssWidth:innerWidth,cssHeight:innerHeight,dpr:devicePixelRatio,focus:document.activeElement?.id};
-  },data);
-  assert.equal(stats.visibility,'visible');
-  assert.ok(stats.dark>100&&stats.light>100,JSON.stringify(stats));
-  assert.equal(stats.width,stats.cssWidth*stats.dpr);
-  if(zoom){
-    stats.zoom=await zoom.worker.evaluate(id=>chrome.tabs.getZoom(id),zoom.id);
-    assert.equal(stats.zoom,2);
-    assert.equal(stats.dpr,2);
-    assert.equal(stats.cssWidth,Math.ceil(zoom.before/2));
-  }
-  console.log(JSON.stringify({frame:name,...stats}));
-  if(process.env.JUNCTIONRL_SHOTS)
-    await writeFile(path.join(process.env.JUNCTIONRL_SHOTS,'junction-'+name+'.png'),Buffer.from(data,'base64'));
 }
 
 async function save(h,name,shot){
@@ -142,7 +101,13 @@ async function study(h,bundle){
   await page.locator('[data-page="2"]').press('Enter');
   if(generated)await expect(field(page,'seedPolicy.mode')).toHaveValue('automatic');
   await reviewButton(page).click();
-  if(!generated)await expect(page.locator('#studio')).toContainText(/repeat/i);
+  const exposure=page.locator('.d-exposure').first();
+  if(generated)await expect(exposure).toContainText('New / reused arrival schedules per learner');
+  else{
+    await expect(page.locator('#studio')).toContainText(/repeat/i);
+    await expect(exposure).toContainText('Same supplied schedule every episode');
+    await expect(exposure).not.toContainText('New / reused arrival schedules');
+  }
   const definition=await download(page,page.locator('#exportDefinition'));
   const {environment}=definition.variants[0].config;
   assert.equal(environment.scenario,'imported');
@@ -247,20 +212,8 @@ test('Junction journey: invalid traffic keeps the network for correction and blo
 
 async function narrow(t,nativeZoom){
   const h=await start(t,{nativeZoom,width:320,height:850});
-  const {page,context,url}=h;
-  let zoom;
-  if(nativeZoom){
-    const before=await page.evaluate(()=>innerWidth);
-    const worker=context.serviceWorkers().find(w=>w.url().startsWith('chrome-extension:'))||
-      await context.waitForEvent('serviceworker',{timeout:5000});
-    const id=await worker.evaluate(async origin=>{
-      const tab=(await chrome.tabs.query({})).find(tab=>tab.url.startsWith(origin));
-      await chrome.tabs.setZoom(tab.id,2);
-      return tab.id;
-    },url);
-    await expect.poll(()=>page.evaluate(()=>innerWidth)).toBe(Math.ceil(before/2));
-    zoom={worker,id,before};
-  }
+  const {page}=h;
+  const zoom=nativeZoom?await zoomEdge(page):null;
   await control(page,'Files').setInputFiles([three,fixed]);
   await button(page,'Review');
   await stage(page,0).press('End');

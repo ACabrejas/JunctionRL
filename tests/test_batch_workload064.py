@@ -1,7 +1,6 @@
 """Offline quote inputs and shared study adapter. Never start a worker or contact Google."""
 from hashlib import sha256
 import json
-import subprocess
 
 import pytest
 
@@ -10,14 +9,10 @@ from junctionrl.deployment.resources import review_resources, review_workload
 from junctionrl.experiments.config import normalize
 from junctionrl.experiments.presets import get_preset
 from junctionrl.gui import batch
+from test_deployment_operator import TARGET, offline_batch
 
 
-@pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    def forbidden(*args, **kwargs):
-        pytest.fail("Unexpected external command")
-    monkeypatch.setattr(subprocess, "run", forbidden)
-    monkeypatch.setattr("junctionrl.deployment.operator._gcloud", forbidden)
+pytestmark = pytest.mark.usefixtures("offline_batch")
 
 
 @pytest.mark.parametrize("limit", [0, True, 1.5, "900", 1_209_601])
@@ -101,7 +96,6 @@ def test_agent_actions_are_explicit_and_replay_is_local(tmp_path, monkeypatch):
 def test_second_variant_quote_binds_exact_workload_and_duration(tmp_path, monkeypatch):
     from copy import deepcopy
     from junctionrl.gui.execution import canonical, capabilities
-    from test_deployment_operator import TARGET
 
     yaml = pytest.importorskip("yaml")
     selected = get_preset("demo")

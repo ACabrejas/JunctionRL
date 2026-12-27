@@ -4,12 +4,12 @@ All money is stored as integer millionths. The transaction ends before any uploa
 An ambiguous, cancelled or completed attempt still counts against the investigation.
 """
 from contextlib import contextmanager
-from hashlib import sha256
-import json
 from pathlib import Path
 import re
 import stat
 from uuid import uuid4
+
+from . import journals
 
 
 def _money(value):
@@ -134,10 +134,6 @@ def quote(workspace, *, review_sha256, currency, amount, assumptions):
                    (review_sha256, currency, units, assumptions.strip(), uuid4().hex))
 
 
-def _digest(value):
-    return sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
-
-
 def _scope(review):
     if review.get("definition_id") is None:
         return "job:" + review["job_id"]
@@ -145,7 +141,7 @@ def _scope(review):
 
 
 def _view(db, review, digest):
-    if _digest(review) != digest:
+    if journals.digest(review) != digest:
         raise ValueError("Batch review has changed.")
     settings = _settings(db)
     currency, cap = settings["currency"], _money(settings["limit"])
@@ -178,7 +174,7 @@ def _view(db, review, digest):
     result = dict(settings, estimated=_format(estimate), assumptions=assumptions,
                   committed=_format(committed), remaining=_format(remaining),
                   allowed=reason is None, reason=reason)
-    result["approval"] = _digest([digest, token, result]) if reason is None else None
+    result["approval"] = journals.digest([digest, token, result]) if reason is None else None
     if db.execute("SELECT 1 FROM unstaged WHERE digest=?", (digest,)).fetchone():
         result["can_reconcile_locally"] = True
     return result
@@ -217,7 +213,7 @@ def reserve(workspace, review, review_sha256, approval, *, unstaged=False):
 
 def _release_unstaged(workspace, review, digest):
     """Called only with the journal lease and proof that staging never began."""
-    if _digest(review) != digest:
+    if journals.digest(review) != digest:
         raise ValueError("Batch review has changed.")
     with _ledger(workspace) as db:
         released = db.execute(

@@ -23,6 +23,25 @@ async function session(t) {
   return page;
 }
 
+// Serve the selected Workbench and its read-only library. Unknown requests
+// fall through to session's offline guard, including accidental writes.
+async function serveLibrary(page,catalog) {
+  const endpoints={'/runs':catalog.map(r=>r.name),'/starter':{template:true,name:'Starter',source:'s'.repeat(64)},
+    '/capabilities':{scenarios:{}},'/presets':{},'/studies':[],'/batch-capabilities':{enabled:false}};
+  for(const run of catalog){
+    for(const group of ['catalog','series','data'])endpoints['/'+group+'/'+run.index]=run;
+    endpoints['/drafts/'+run.source]={items:[],skipped:0};
+  }
+  await page.route('https://fixture.local/**',route=>{
+    if(route.request().method()!=='GET')return route.fallback();
+    const {pathname}=new URL(route.request().url());
+    if(pathname==='/')return route.fulfill({path:path.join(gui,'workbench.html')});
+    if(/^\/[a-z-]+\.(css|js|svg)$/.test(pathname))return route.fulfill({path:path.join(gui,pathname.slice(1))});
+    if(Object.hasOwn(endpoints,pathname))return route.fulfill({json:endpoints[pathname]});
+    return route.fallback();
+  });
+}
+
 async function harness(t) {
   const page=await session(t);
   await page.goto('https://fixture.local/');
@@ -66,21 +85,7 @@ test('Comparison → final evaluation keeps the selected draw and export through
   runs[0].provenance={source_revision:'fixture-rev',runtime:{python:'3.11.5',packages:{example:'1.2.3'}}};
   runs[0].name='bundle';
   const duplicate={...runs[0],index:3,name:'variant-1',source:'b'.repeat(64)};
-  const catalog=[...runs,duplicate];
-  const endpoints={'/runs':catalog.map(r=>r.name),'/starter':{template:true,name:'Starter',source:'s'.repeat(64)},
-    '/capabilities':{scenarios:{}},'/presets':{},'/studies':[],'/batch-capabilities':{enabled:false}};
-  for(const run of catalog){
-    for(const group of ['catalog','series','data'])endpoints['/'+group+'/'+run.index]=run;
-    endpoints['/drafts/'+run.source]={items:[],skipped:0};
-  }
-  await page.route('https://fixture.local/**',route=>{
-    if(route.request().method()!=='GET')return route.fallback();
-    const {pathname}=new URL(route.request().url());
-    if(pathname==='/')return route.fulfill({path:path.join(gui,'workbench.html')});
-    if(/^\/[a-z-]+\.(css|js|svg)$/.test(pathname))return route.fulfill({path:path.join(gui,pathname.slice(1))});
-    if(Object.hasOwn(endpoints,pathname))return route.fulfill({json:endpoints[pathname]});
-    return route.fallback();
-  });
+  await serveLibrary(page,[...runs,duplicate]);
   const set=runs.map(run=>run.source.slice(0,16)).join(',');
   await page.goto('https://fixture.local/?set='+set+'#compare');
   await page.waitForSelector('[data-cmp-ref]:enabled');
@@ -512,9 +517,7 @@ test('Supplemental scoring requires exact approval and reconnects to the same sa
     training:Array.from({length:23},(_,i)=>({...common,episode:i+1,traffic_seed:101,vehicle_time_loss_s:110+i})),
     validation:[{...common,episode:23,traffic_seed:23,checkpoint:learner.checkpoint,vehicle_time_loss_s:120}],
     final:[],recording:{available:false},availableEpisodes:[]};
-  const endpoints={'/runs':[run.name],'/starter':{template:true,name:'Starter',source:'s'.repeat(64)},
-    '/capabilities':{scenarios:{}},'/presets':{},'/studies':[],'/batch-capabilities':{enabled:false},
-    '/catalog/0':run,'/series/0':run,'/data/0':run,['/drafts/'+source]:{items:[],skipped:0}};
+  await serveLibrary(page,[run]);
   const calls=[];
   let state='idle',offline=false;
   const range={policy_seed:11,start:10,end:23,stride:2};
@@ -527,12 +530,9 @@ test('Supplemental scoring requires exact approval and reconnects to the same sa
       selectedEpisodes,trafficSeeds:[23],total:selectedEpisodes.length,completed:complete,
       remaining:selectedEpisodes.length-complete,trustRequired:true,ready:true};
   };
-  await page.route('https://fixture.local/**',async route=>{
+  await page.route('https://fixture.local/scores/**',route=>{
     const {pathname}=new URL(route.request().url());
-    if(pathname==='/')return route.fulfill({path:path.join(gui,'workbench.html')});
-    if(/^\/[a-z-]+\.(css|js|svg)$/.test(pathname))return route.fulfill({path:path.join(gui,pathname.slice(1))});
-    if(Object.hasOwn(endpoints,pathname))return route.fulfill({json:endpoints[pathname]});
-    if(!pathname.startsWith('/scores/'))return route.fallback();
+    if(route.request().method()!=='POST'||!['/scores/preview','/scores/run','/scores/status'].includes(pathname))return route.fallback();
     const body=route.request().postDataJSON();
     calls.push({pathname,body});
     if(pathname==='/scores/preview')return route.fulfill({json:summary(body.selection,false)});

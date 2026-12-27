@@ -5,11 +5,16 @@ review and export locally without Docker or a registry. For cloud execution,
 an operator builds the CPU worker once and shares its immutable reference
 with authorised users. JunctionRL does not publish an official worker image.
 
-Use a worker built from the release recorded in `plan.json`. For a new
-0.6.6 plan, record the full 0.6.6 commit and build a matching image.
-Keep the earlier digest and journal for existing attempts. Changing
-hidden widths alone requires a new plan and review, but you can reuse
-a verified image when its version, extra and backend still match.
+Check `junctionrl_version` and `required_extra` in `plan.json`. These
+instructions target 0.6.7. The worker checks the exact package version
+before training. Keep the original image digest and journal for existing
+attempts. Changing hidden widths requires a new plan and review. You can
+reuse a verified image when its version, extra and backend still match.
+
+This is a headless Linux AMD64 CPU image. The default entry point runs
+a sweep. The exported Batch job overrides it to run the reviewed recipe.
+Keep Workbench, `junctionrl study` and the operator journal on the
+submitting machine. The image excludes the GUI modules used by the study CLI.
 
 For an imported junction, use the same worker image as built-in scenarios.
 Keep private networks, routes and workspaces out of the build context.
@@ -21,16 +26,18 @@ image check alone cannot qualify a particular junction.
 
 ## Build from a release
 
-Local offline tests used simulated Docker responses. See the release
-verification record for the exact Linux build and backend coverage. A local
-image check leaves the private registry round trip, service permissions,
-live Batch workflow and charges unverified. Qualify your own build before
+The [0.6.4 Linux worker check](https://github.com/ACabrejas/JunctionRL/actions/runs/52034680505)
+verified the default TraCI image with the `experiment` extra at commit
+`ec1d16aa741c6045336b9014e4d665c915e79244`. That result applies only
+to the image built on that runner. The 0.6.7 checks use offline fixtures.
+Qualify your own image, including any optional backend or extra, before
 considering a paid run.
 
 Use **Bash on a Linux x86-64 host** with tar, Python 3.10+, Docker Engine and
 [Buildx](https://docs.docker.com/reference/cli/docker/buildx/build/).
-The build downloads public dependencies, uses local disk and runs synthetic
-training. Use one shell for all steps. Keep the evidence directory private.
+The build downloads public dependencies and uses local disk. The separate
+verifier runs synthetic training. Use one shell for all steps. Keep the
+evidence directory private.
 
 ### Check the Docker destination
 
@@ -66,7 +73,7 @@ Run this setup once and then choose **one** source route.
 ```bash
 set -euo pipefail
 umask 077
-version=0.6.6
+version=0.6.7
 evidence=$(mktemp -d)
 printf 'Private evidence: %s\n' "$evidence"
 mkdir "$evidence/source"
@@ -74,8 +81,8 @@ mkdir "$evidence/source"
 
 ### Release archive without Git
 
-From the [official release](https://github.com/ACabrejas/JunctionRL/releases/tag/v0.6.6)
-download the named `junctionrl-0.6.6.tar.gz` asset and `SHA256SUMS` to
+From the [official release](https://github.com/ACabrejas/JunctionRL/releases/tag/v0.6.7)
+download the named `junctionrl-0.6.7.tar.gz` asset and `SHA256SUMS` to
 the current directory. Skip GitHub's automatically generated source archives.
 Follow the tag's commit link and copy the full 40-character commit SHA.
 For annotated tags use the commit the tag resolves to. The archive checksum
@@ -105,10 +112,10 @@ git archive "$revision" | tar -x -C "$evidence/source"
 
 ### Build either source
 
-Defaults are TraCI and the experiment
-extra. For algorithms that require sb3-contrib set `extra=advanced`. To
-evaluate in-process SUMO separately, set `backend=libsumo` before building.
-The optional image requires the matching
+Edit the first two assignments below before running the block. Keep
+`backend=traci` and `extra=experiment` for the default image. Choose
+`extra=advanced` for algorithms requiring sb3-contrib. To evaluate
+in-process SUMO separately, choose `backend=libsumo`. This requires the matching
 [Linux libsumo wheel](https://pypi.org/project/libsumo/1.29.0/) and permits
 one active simulation per Python process. Neither option changes the local
 Workbench interpreter.
@@ -136,9 +143,10 @@ docker run --rm --pull=never --network=none --entrypoint python "$id" \
 ```
 
 The Dockerfile installs CPU PyTorch, caps numerical library threads and
-checks that the selected SUMO backend imports. The build context excludes
-Workbench, credentials and study outputs. Never include private data or
-tokens in build arguments. To repeat the build, reuse the recorded base
+checks that the selected SUMO backend imports. Inspect the source tree
+before building. The build context includes package code and selected
+data files. Keep private data and tokens out of those files and build
+arguments. To repeat the build, reuse the recorded base
 digest. Package indexes and Debian repositories can change, so retain the
 qualified image for exact reuse.
 
@@ -160,7 +168,9 @@ Stop on any error. The verifier checks Linux AMD64, the revision label and
 extra, then uses the local image ID with networking and pulls disabled.
 It interrupts a disposable sweep, checks recovery, relocation and failure,
 and exercises explicit YAML training through checkpoint validation, held-out
-evaluation and report verification. The demo manifest records the package
+evaluation and report verification. The learner in both examples is PPO.
+If your study needs another learner, check it separately with the intended
+extra and backend. The demo manifest records the package
 version and runtime backend. A successful check qualifies that local image
 for these examples only. It leaves registry access, Batch execution,
 storage mounts, transfer, wall time and charges unverified. Compare backends

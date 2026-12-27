@@ -276,6 +276,17 @@ def test_environment_encodings_and_action_spaces_match_tensors(kwargs, expected_
     assert target == 0
 
 
+def _assert_unknown_preview(case):
+    preview = network_preview(case)
+    assert preview["exact"] is False, f"Expected exact=False for {case!r}"
+    assert preview["total_trainable_parameters"] is None
+    assert preview["shared_parameters"] is None
+    assert preview["excluded_target_parameters"] is None
+    assert preview["branches"] == []
+    assert preview["reason"]
+    assert json.loads(json.dumps(preview, allow_nan=False)) == preview
+
+
 def test_honest_unknowns_on_custom_or_unsupported_forms():
     base = _config("ppo")
 
@@ -306,14 +317,7 @@ def test_honest_unknowns_on_custom_or_unsupported_forms():
         with_kwargs("qrdqn", dict(n_quantiles=0)),
     ]
     for cfg in cases:
-        preview = network_preview(cfg)
-        assert preview["exact"] is False
-        assert preview["total_trainable_parameters"] is None
-        assert preview["shared_parameters"] is None
-        assert preview["excluded_target_parameters"] is None
-        assert preview["branches"] == []
-        assert preview["reason"]
-        assert json.loads(json.dumps(preview, allow_nan=False)) == preview
+        _assert_unknown_preview(cfg)
 
     bad_env = deepcopy(base)
     bad_env["environment"]["scenario"] = "nonexistent_junction"
@@ -388,6 +392,7 @@ def test_malformed_drafts_mixed_keys_js_safe_bounds_and_legacy_raw_default():
         dict(environment=base_env, algorithm=dict(name="ppo", parameters=dict(policy_kwargs=dict(normalize_images="yes")))),
         dict(environment=base_env, algorithm=dict(name="ppo", parameters=dict(policy_kwargs=dict(use_sde=None)))),
         dict(environment=base_env, algorithm=dict(name="ppo", parameters=dict(policy_kwargs=dict(log_std_init=float("nan"))))),
+        dict(environment=base_env, algorithm=dict(name="ppo", parameters=dict(policy_kwargs=dict(log_std_init=10**400)))),
         dict(environment=base_env, algorithm=dict(name="ppo", parameters=dict(policy_kwargs=dict(optimizer_kwargs=[])))),
         dict(environment=base_env, algorithm=dict(name="c51", parameters=dict(atoms=None))),
         dict(environment=base_env, algorithm=dict(name="qrdqn", parameters=dict(policy_kwargs=dict(n_quantiles=None)))),
@@ -400,14 +405,7 @@ def test_malformed_drafts_mixed_keys_js_safe_bounds_and_legacy_raw_default():
         dict(environment=base_env, algorithm=dict(name="qrdqn", parameters=dict(policy_kwargs=dict(net_arch=[10**6], n_quantiles=10**10)))),
     ]
     for case in malformed_cases:
-        preview = network_preview(case)
-        assert preview["exact"] is False, f"Expected exact=False for {case!r}"
-        assert preview["total_trainable_parameters"] is None
-        assert preview["shared_parameters"] is None
-        assert preview["excluded_target_parameters"] is None
-        assert preview["branches"] == []
-        assert preview["reason"]
-        assert json.loads(json.dumps(preview, allow_nan=False)) == preview
+        _assert_unknown_preview(case)
 
     # Just below MAX_SAFE_JS_INTEGER stays exact and JSON-safe.
     huge_safe = network_preview(dict(

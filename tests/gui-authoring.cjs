@@ -5,9 +5,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { writeFile } = require('node:fs/promises');
 const { expect: baseExpect } = require('playwright/test');
-const { startWorkbench, field, navigate, reviewButton, help, assertReflow } = require('./guiHarness.cjs');
+const { zoomEdge, captureFrame, startWorkbench, field, navigate, reviewButton, help, assertReflow } = require('./guiHarness.cjs');
 
 const expect = baseExpect.configure({ timeout: 6000 });
 const limit = { timeout: 45000 };
@@ -109,6 +108,56 @@ async function setSeedList(page,group,values){
   await page.locator('#applySeeds').click();
   await expect(page.locator('#seedEditStatus')).toContainText('Seed changes applied');
 }
+
+test('Historical 0.6.2 draft keeps ordered seeds, every-save validation and default network through reload',limit,async t=>{
+  const {page,url,assertNoExecution}=await startWorkbench(t);
+  // Freeze the 0.6.2 demonstration schema and starter identity. Deliberately
+  // reorder the traffic draws so replacing them with preset defaults fails.
+  const legacy={
+    schema:1,id:'a1ee8297-34b9-4868-8cd1-7708a9af42ab',revision:3,name:'Earlier demonstration',
+    source:'8e88dfbd95f0dc0d49cc71c8cbef8efd69515db446772d342e228e99665a8f02',
+    workers:1,comparison:{path:'environment.decision_s',values:[6]},
+    config:{
+      environment:{kind:'junction',scenario:'protected_cross',duration_s:108,demand:'arterial',reward:'queue_sum',decision_s:9},
+      algorithm:{name:'ppo',device:'cpu',inputs:'traffic_v1',parameters:{n_steps:6,batch_size:6}},
+      training:{episodes:6,policy_seeds:[11],traffic_seeds:[106,102,103,104,105,101],
+        checkpoint_every_episodes:2,tensorboard:false,recording:{profile:'research',every_episodes:1,byte_limit:1000000}},
+      validation:{traffic_seeds:[23]},evaluation:{traffic_seeds:[25,24]}
+    }
+  };
+  await page.goto(url+'#designer/new-demo');
+  await page.locator('.d-tools summary').press('Enter');
+  await choose(page,'#importDraft',{name:'earlier.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(legacy))});
+  await expect(page.locator('#draftName')).toHaveValue(legacy.name);
+  await section(page,2).press('Enter');
+  const history=field(page,'validation.history.mode');
+  await expect(history).toHaveValue('all');
+  await history.selectOption('final');
+  await expect(history).toHaveValue('final');
+  await page.locator('#undoDraft').press('Enter');
+  await expect(history).toHaveValue('all');
+  await page.locator('#saveDraft').press('Enter');
+  await expect(page.locator('#d-message')).toHaveText('Saved locally.');
+  await page.reload();
+  await expect(page.locator('#draftName')).toHaveValue(legacy.name);
+  await section(page,1).press('Enter');
+  await expect(page.locator('#networkPreset')).toHaveValue('default');
+  await section(page,2).press('Enter');
+  await expect(field(page,'seedPolicy.mode')).toHaveValue('explicit');
+  await expect(history).toHaveValue('all');
+  await reviewButton(page).press('Enter');
+  const plan=JSON.parse(await readFile(await download(page,'#resolved'),'utf8'));
+  assert.notEqual(plan.draft.id,legacy.id);
+  assert.deepEqual(plan.draft.config,legacy.config);
+  assert.deepEqual(plan.variants.map(v=>v.config.environment.decision_s),[9,6]);
+  for(const {config} of plan.variants){
+    for(const split of ['training','validation','evaluation'])
+      assert.deepEqual(config[split].traffic_seeds,legacy.config[split].traffic_seeds);
+  }
+  assert.equal(plan.workload.scheduledValidationEpisodes,6);
+  assert.equal(plan.workload.validationEpisodes,4);
+  await assertNoExecution();
+});
 
 test('large five-leg study resolves with the requested PPO and seed settings',limit,async t=>{
   const {page,url,assertNoExecution}=await startWorkbench(t);
@@ -1093,31 +1142,14 @@ for(const nativeZoom of [false,true])test('keyboard remedies for reused traffic 
   await page.goto(url+'#designer/new-demo');
   await expect(page.locator('#reviewDraft')).toBeVisible();
   const dimensions=()=>page.evaluate(()=>[innerWidth,innerHeight,devicePixelRatio,visualViewport.scale]);
-  if(nativeZoom){
-    const before=await dimensions();
-    const worker=context.serviceWorkers().find(worker=>worker.url().startsWith('chrome-extension:'))||
-      await context.waitForEvent('serviceworker',{timeout:5000});
-    const zoom=await worker.evaluate(async origin=>{
-      const tab=(await chrome.tabs.query({})).find(tab=>tab.url.startsWith(origin));
-      const initial=await chrome.tabs.getZoom(tab.id);
-      await chrome.tabs.setZoom(tab.id,2);
-      return [initial,await chrome.tabs.getZoom(tab.id)];
-    },url);
-    assert.deepEqual(zoom,[1,2]);
-    await expect.poll(dimensions).toEqual([Math.ceil(before[0]/2),Math.ceil(before[1]/2),2,1]);
-    t.diagnostic(JSON.stringify({before,zoom}));
-  }
+  const zoom=nativeZoom?await zoomEdge(page):null;
   t.diagnostic(JSON.stringify({browser:context.browser().version(),dimensions:await dimensions(),time:new Date()}));
-  const session=await context.newCDPSession(page);
   async function focusShot(control,name){
     await expect(control).toBeFocused();
     await expect(control).toBeInViewport();
     await assertReflow(page);
     assert.ok(await control.evaluate(el=>el.matches(':focus-visible')&&getComputedStyle(el).outlineStyle!=='none'));
-    if(process.env.JUNCTIONRL_SHOTS){
-      const {data}=await session.send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
-      await writeFile(path.join(process.env.JUNCTIONRL_SHOTS,'author-'+(nativeZoom?'edge200-':'375-')+name+'.png'),Buffer.from(data,'base64'));
-    }
+    await captureFrame(page,'author-'+(nativeZoom?'edge200-':'375-')+name,zoom);
   }
   const type=async (target,value)=>{
     await target.press('Control+a');

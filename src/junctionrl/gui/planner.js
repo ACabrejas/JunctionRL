@@ -936,7 +936,8 @@ window.Planner=(()=>{
           ['Seconds per decision',nullable(episode.decision_s,' s')],['Final decision length',nullable(episode.final_hold_s,' s')],
           ['Decisions collected between updates',nullable(learning.rollout_decisions)],['Batch size (requested / used)',nullable(learning.configured_batch_size)+' / '+nullable(learning.effective_batch_size)],
           ['Decisions before training starts',nullable(learning.exploration_warmup_decisions)],['Times training is called',nullable(learning.training_calls_per_learner)],
-          ['New / reused arrival schedules per learner',nullable(training.distinct_requested_traffic_seeds_per_learner)+' / '+nullable(training.repeated_requested_episodes_per_learner)],
+          fixedRoutes(variants[i].config.environment)?['Arrival schedule per learner','Same supplied schedule every episode']:
+            ['New / reused arrival schedules per learner',nullable(training.distinct_requested_traffic_seeds_per_learner)+' / '+nullable(training.repeated_requested_episodes_per_learner)],
           ['Extra decisions to finish training',nullable(training.overshoot_decisions_per_learner)],
           ['Checkpoint count per learner',nullable(checkpoints.count_per_learner)],
           ['Final save · episodes + partial decisions',end?num(end.completed_episodes)+' + '+num(end.partial_episode_decisions):'Unavailable'],

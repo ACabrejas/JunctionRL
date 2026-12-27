@@ -510,7 +510,7 @@ class BatchOperator:
         spec = review["job"]["taskGroups"][0]["taskSpec"]
         spec["environment"]["variables"]["JUNCTIONRL_RUN_ID"] = attempt
         review["job"]["labels"] = {"junctionrl-attempt": attempt}
-        receipt = dict(review=review, review_sha256=_digest(json.dumps(review, sort_keys=True)),
+        receipt = dict(review=review, review_sha256=journals.digest(review),
                        state="PREPARED", updated=_now(), provider_state=None,
                        provider_observed_at=None)
         db.execute("INSERT INTO attempts VALUES (?, ?)", (attempt, json.dumps(receipt)))
@@ -582,7 +582,7 @@ class BatchOperator:
             raise ValueError("Approval must match the pending review")
         review = receipt["review"]
         digest = receipt["review_sha256"]
-        if _digest(json.dumps(review, sort_keys=True)) != digest:
+        if journals.digest(review) != digest:
             raise ValueError("Review has changed")
         if not has_storage_guard(review):
             raise ValueError(_LEGACY_REVIEW)

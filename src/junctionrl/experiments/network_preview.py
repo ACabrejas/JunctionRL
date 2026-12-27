@@ -6,7 +6,7 @@ importing PyTorch, Stable-Baselines3, Gymnasium or SUMO, and without mutating
 configs or RNG state. Unsupported or custom structures return honest unknowns.
 """
 
-from math import isfinite
+from sys import float_info
 
 from ..corridor_network import SCENARIOS as CORRIDORS
 from ..junctions import JUNCTIONS
@@ -322,7 +322,7 @@ def network_preview(config: dict) -> dict:
         )
     if "log_std_init" in raw_kwargs:
         log_std = raw_kwargs["log_std_init"]
-        if type(log_std) not in (int, float) or not isfinite(log_std):
+        if type(log_std) not in (int, float) or not -float_info.max <= log_std <= float_info.max:
             return _unknown(
                 name, policy, "unsupported", "algorithm.parameters.policy_kwargs.log_std_init must be finite.",
                 input_encoding=input_encoding, raw_input_dim=raw_dim, input_dim=input_dim,
@@ -345,43 +345,10 @@ def network_preview(config: dict) -> dict:
                 action_space=action_space, masked=masked, noisy=noisy,
             )
 
-    atoms = None
-    if name in ("c51", "rainbow"):
-        atoms = params.get("atoms", 51)
-        if type(atoms) is not int or atoms < 2:
-            return _unknown(
-                name, policy, "unsupported", "Categorical algorithms require an integer atoms >= 2.",
-                input_encoding=input_encoding, raw_input_dim=raw_dim, input_dim=input_dim,
-                action_space=action_space, masked=masked, noisy=noisy,
-            )
-
-    quantiles = None
-    if name == "qrdqn":
-        quantiles = raw_kwargs.get("n_quantiles", 200)
-        if type(quantiles) is not int or quantiles < 1:
-            return _unknown(
-                name, policy, "unsupported", "QRDQN requires a positive integer n_quantiles.",
-                input_encoding=input_encoding, raw_input_dim=raw_dim, input_dim=input_dim,
-                action_space=action_space, masked=masked, noisy=noisy,
-            )
-
+    # architecture_settings already validates each dimension. Totals are checked below.
+    atoms = params.get("atoms", 51) if name in ("c51", "rainbow") else None
+    quantiles = raw_kwargs.get("n_quantiles", 200) if name == "qrdqn" else None
     net_arch = settings["net_arch"]
-    all_dims = (
-        [*net_arch["pi"], *net_arch["vf"]] if isinstance(net_arch, dict) else list(net_arch)
-    )
-    if spec.recurrent:
-        all_dims.extend((settings["lstm_hidden_size"], settings["n_lstm_layers"]))
-    if atoms is not None:
-        all_dims.append(atoms)
-    if quantiles is not None:
-        all_dims.append(quantiles)
-    if any(dim > MAX_SAFE_JS_INTEGER for dim in all_dims):
-        return _unknown(
-            name, policy, "unsupported",
-            f"Architecture dimensions exceed the JavaScript safe integer limit ({MAX_SAFE_JS_INTEGER:,}).",
-            input_encoding=input_encoding, raw_input_dim=raw_dim, input_dim=input_dim,
-            action_space=action_space, masked=masked, noisy=noisy,
-        )
     activation = settings["activation_fn"]
     ortho_init = settings.get("ortho_init")
     preset = _preset_name(raw_kwargs, net_arch)

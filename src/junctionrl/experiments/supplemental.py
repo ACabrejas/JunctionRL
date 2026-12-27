@@ -1,20 +1,15 @@
 """Approve and score retained models on the original validation split only."""
 
 from copy import deepcopy
-from hashlib import sha256
-import json
 import re
 
 from .algorithms import REGISTRY
 from .architecture import check_checkpoint_architecture
 from .config import normalize
 from .housekeeping import _directory, _file, _root
-from .storage import lock_run, manifest, policy_directory, read_json, retained_checkpoints, runtime, write_json
-
-
-def _digest(value):
-    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return sha256(payload.encode()).hexdigest()
+from .scoring import _digest
+from .storage import (incompatible_occupancy_scale, lock_run, manifest, policy_directory, read_json,
+                      retained_checkpoints, runtime, write_json)
 
 
 def _select(selection, available):
@@ -83,9 +78,7 @@ def _requirements(config, recorded, current):
         previous = recorded.get("packages", {}).get(name)
         if previous and packages.get(name) and previous != packages[name]:
             reasons.append(f"Restore the model's {name} version {previous} before scoring.")
-    if (recorded.get("lane_occupancy_unit") != "fraction"
-            and (config["environment"]["reward"] == "downstream_occupancy"
-                 or config["training"].get("recording", {}).get("profile") == "diagnostic")):
+    if incompatible_occupancy_scale(config, recorded):
         reasons.append("This run used an incompatible downstream occupancy scale.")
     return reasons
 
