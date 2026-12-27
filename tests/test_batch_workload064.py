@@ -9,6 +9,7 @@ from junctionrl.deployment import budget, study
 from junctionrl.deployment.resources import review_resources, review_workload
 from junctionrl.experiments.config import normalize
 from junctionrl.experiments.presets import get_preset
+from junctionrl.gui import batch
 
 
 @pytest.fixture(autouse=True)
@@ -81,7 +82,7 @@ def test_agent_actions_are_explicit_and_replay_is_local(tmp_path, monkeypatch):
         assert server.batch_account is None
         return dict(review=dict(attempt="jr-test"), approved_sha256="accepted")
 
-    monkeypatch.setattr(study.batch, "dispatch", local)
+    monkeypatch.setattr(batch, "dispatch", local)
     for action in ("connect", "quote", "settings", "trust", "transport"):
         with pytest.raises(ValueError, match="Unsupported"):
             study.dispatch(tmp_path, action, {})
@@ -159,7 +160,7 @@ def test_unbound_review_cannot_submit_even_with_a_quote(tmp_path, monkeypatch):
         assert action == "current"
         return dict(review=dict(attempt="jr-test"), budget=dict(allowed=True, approval="approval"))
 
-    monkeypatch.setattr(study.batch, "dispatch", current_only)
+    monkeypatch.setattr(batch, "dispatch", current_only)
     with pytest.raises(ValueError, match="Prepare again"):
         study.dispatch(tmp_path, "submit", dict(jobId="job", attemptId="jr-test",
                                               approved_sha256="approval", live=True))
