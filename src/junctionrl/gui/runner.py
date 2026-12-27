@@ -121,8 +121,9 @@ def _record(path):
         raise ValueError("Incomplete local job record.")
     for key in ("createdAt", "updatedAt"):
         datetime.fromisoformat(row[key])
-    if "queuedAt" in row and datetime.fromisoformat(row["queuedAt"]).utcoffset() is None:
-        raise ValueError("Invalid local queue timestamp.")
+    for key in ("queuedAt", "checkpointScoringStartedAt"):
+        if key in row and datetime.fromisoformat(row[key]).utcoffset() is None:
+            raise ValueError(f"Invalid local job timestamp: {key}.")
     if "investigation" in row or row["stage"] == "analysis":
         from junctionrl.gui.completion import validate_context
         validate_context(row["investigation"], row["definitionId"])
@@ -152,9 +153,10 @@ def _status(path):
             and (path / name / 'evaluation.json').is_file() and name not in row['results']):
         row['results'].append(name)
     row['progress'] = _progress(path, row)
-    from junctionrl.gui.job_progress import job_progress, recording_failure
+    from junctionrl.gui.job_progress import checkpoint_scoring, job_progress, recording_failure
 
     row["progressInfo"] = job_progress(path, row)
+    row["checkpointScoring"] = checkpoint_scoring(path, row)
     row.pop("recordingLimit", None)
     blocked = recording_failure(path, row)
     if blocked:
@@ -326,6 +328,24 @@ def cancel(root, job_id, expected_attempt_id):
         return status(root, job_id)
 
 
+def preview_validation_recovery(root, job_id, expected_attempt_id):
+    """Reconcile durable scores only when an operator reviews a scoring recovery."""
+    from importlib.metadata import version
+    from junctionrl.experiments.scoring import preview_validation
+
+    path = _folder(root, job_id)
+    with _edit(path):
+        row = _expected(root, job_id, expected_attempt_id)
+        if "studyId" in row or row["stage"] != "validate-checkpoints" or row["state"] not in _RETRY:
+            raise ValueError("Only a stopped local checkpoint-scoring stage can use this review.")
+        if row.get("packageVersion") and row["packageVersion"] != version("junctionrl"):
+            raise ValueError("Restore the original JunctionRL version before recovering this job.")
+        with _idle_run(path, row["variant"]):
+            run = path / f"variant-{row['variant']}"
+            return dict(jobId=job_id, attemptId=row["attemptId"], variant=row["variant"],
+                        **preview_validation(run))
+
+
 def recover(root, job_id, expected_attempt_id):
     from importlib.metadata import version
     from junctionrl.experiments.local_storage import check_run_headroom
@@ -350,7 +370,8 @@ def recover(root, job_id, expected_attempt_id):
         with _lease(path / ".worker") as free:
             if not free:
                 raise ValueError("The previous worker is still stopping.")
-            with (_idle_parallel_run(path, row["variant"]) if workers > 1 else nullcontext()):
+            check_run = workers > 1 or row["stage"] == "validate-checkpoints"
+            with (_idle_run(path, row["variant"]) if check_run else nullcontext()):
                 blocked = recording_failure(path, row, recheck=True)
                 if blocked:
                     raise ValueError(_cap_message(blocked))
@@ -361,6 +382,7 @@ def recover(root, job_id, expected_attempt_id):
                     _start(path, saved)
                     return _status(path)
                 row.pop("progressInfo", None)
+                row.pop("checkpointScoring", None)
                 row.pop("recordingLimit", None)
                 return _start(path, row)
 
@@ -372,7 +394,7 @@ def _cap_message(blocked):
 
 
 @contextmanager
-def _idle_parallel_run(path, variant):
+def _idle_run(path, variant):
     run = path / f"variant-{variant}"
     if run.resolve() != run:
         raise ValueError("Run directory was redirected.")
@@ -383,7 +405,7 @@ def _idle_parallel_run(path, variant):
             if lock.resolve() != lock:
                 raise ValueError("Run lock was redirected.")
             if not leases.enter_context(_lease(lock)):
-                raise ValueError("The previous training command or learner is still stopping.")
+                raise ValueError("The previous run command or learner is still stopping.")
         yield
 
 
@@ -471,6 +493,8 @@ def _run(path, row):
                 return
             if command != "report":
                 next_stage = _STAGES[_STAGES.index("train" if command == "resume" else command) + 1]
+                if next_stage == "validate-checkpoints":
+                    row["checkpointScoringStartedAt"] = _now()
                 _save(path, row, stage=next_stage, message=f"Preparing {next_stage}.")
         # Carry the originating study and successful attempt with a relocated variant.
         _write(run / "job-receipt.json", {
@@ -483,6 +507,7 @@ def _run(path, row):
             row['results'].append(run.name)
         if i < row["total"]:
             # Commit the completed result and the next cursor in one atomic write.
+            row.pop("checkpointScoringStartedAt", None)
             _save(path, row, variant=i+1, stage="train", message=f"Preparing variant {i+1}.")
     if "investigation" in row:
         from junctionrl.gui.completion import finish

@@ -2,7 +2,7 @@
 // Local monitor. The server owns execution and persists all state beyond this page.
 window.Jobs=(()=>{
   const stages=['train','validate-checkpoints','evaluate','report'];
-  const title={train:'Training',resume:'Resuming', 'validate-checkpoints':'Checkpoints',evaluate:'Evaluation',report:'Report',analysis:'Investigation report'};
+  const title={train:'Training',resume:'Resuming','validate-checkpoints':'Scoring checkpoints',evaluate:'Evaluation',report:'Report',analysis:'Investigation report'};
   const running=s=>['queued','running','cancelling'].includes(s);
   const label=s=>s?String(s).slice(0,1).toUpperCase()+String(s).slice(1):'Unknown';
   const short=id=>String(id||'').slice(0,12);
@@ -62,7 +62,7 @@ window.Jobs=(()=>{
   const showCount=value=>Number.isSafeInteger(value)&&value>=0 ? value.toLocaleString() : '—';
   const showMeasure=value=>Number.isFinite(value)?Number(value.toPrecision(6)).toLocaleString(undefined,{maximumFractionDigits:6}):'—';
   function reviewExposure(item,variant,index,plan){
-    const training=item.training, learning=item.learning, saves=item.checkpoints;
+    const training=item.training, learning=item.learning, saves=item.checkpoints, validation=item.validation;
     const recording=variant?.config?.training?.recording;
     const allowance=recording?(recording.byte_limit==null?'No explicit cap':
       showCount(recording.byte_limit)+' B per learner'):'Off';
@@ -73,8 +73,11 @@ window.Jobs=(()=>{
       ['Effective batch size',learning?.effective_batch_size],
       ['Rollout decisions',learning?.rollout_decisions],
       ['Retained saves per learner',saves?.count_per_learner],
-      ['Checkpoint validation runs',item.validation?.retained_checkpoints?.episodes],
-      ['Final validation runs',item.validation?.final?.episodes],
+      ['Scheduled checkpoint draws',validation?.retained_checkpoints?.episodes],
+      ['Final draws reused',validation?.reused_final?.episodes],
+      ['Additional validation simulations',validation?.additional_simulations?.episodes],
+      ['Final validation runs',validation?.final?.episodes],
+      ['Validation simulated seconds',validation?.total_with_retained_checkpoints?.simulated_s],
       ['Held-out evaluations incl. baselines',item.evaluation?.total?.episodes]
     ];
     const warnings=Array.isArray(item.warnings)?item.warnings:[];
@@ -323,6 +326,12 @@ window.Jobs=(()=>{
     }
     if(select){select.onchange=display;display()}
   }
+  function episodeMeasurements(episode){
+    const values=[];
+    if(Number.isFinite(episode?.meanQueueVehicles))values.push('Mean queue '+showMeasure(episode.meanQueueVehicles)+' vehicles');
+    if(Number.isFinite(episode?.episodeReturn))values.push('Return '+showMeasure(episode.episodeReturn));
+    return values.length?'<br><small>Latest complete episode · '+values.join(' · ')+'</small>':'';
+  }
   function learnerProgress(job,quiet){
     const bar=(count,target,kind,seed)=>Number.isSafeInteger(count)&&count>=0&&Number.isSafeInteger(target)&&target>0?
       '<progress aria-label="'+kind+' episodes for seed '+esc(seed)+'" value="'+Math.min(count,target)+'" max="'+target+'"></progress>':'';
@@ -346,16 +355,59 @@ window.Jobs=(()=>{
             bar(live.completedEpisodes,row.requestedEpisodes,'Observed',row.policySeed)+
             (live.currentEpisode!=null?'Episode '+showCount(live.currentEpisode)+' · '+showCount(live.currentEpisodeDecisions)+' decisions<br>':'')+
             '<small>'+showCount(live.decisions)+' total decisions'+
-            (Number.isFinite(rate)?' · '+showMeasure(rate)+'/s':'')+'<br>'+esc(stamp(live.updatedAt))+'</small>'
+            (Number.isFinite(rate)?' · '+showMeasure(rate)+'/s':'')+'<br>'+esc(stamp(live.updatedAt))+'</small>'+episodeMeasurements(live)
           : active?'No recent observation':job.state==='queued'?'Queued':'Inactive';
         return '<tr><th scope="row">Seed '+esc(row.policySeed)+'<br><small>Target '+showCount(row.requestedEpisodes)+
           ' episodes</small></th><td><b class="job-column">Recent activity</b>'+activity+'</td><td><b class="job-column">Last saved checkpoint</b>'+(saved?
             '<strong>'+showCount(saved.episodes)+' complete</strong>'+bar(saved.episodes,row.requestedEpisodes,'Saved',row.policySeed)+
             showCount(saved.decisions)+' decisions'+
             (saved.partialEpisodeDecisions?'<br><small>'+showCount(saved.partialEpisodeDecisions)+' in partial episode</small>':'')+
-            (saved.learnerResumeCount?'<br><small>Resumed '+showCount(saved.learnerResumeCount)+' times · '+showCount(saved.discardedDecisionsOnResume)+' discarded decisions</small>':''):
+            (saved.learnerResumeCount?'<br><small>Resumed '+showCount(saved.learnerResumeCount)+' times · '+showCount(saved.discardedDecisionsOnResume)+' discarded decisions</small>':'')+
+            episodeMeasurements(saved):
             'Unavailable')+'</td></tr>';
       }).join('')+'</tbody></table>';
+  }
+  function scoringProgress(job){
+    const item=job.checkpointScoring;
+    if(!item||item.variant!==job.variant||item.attemptId!==job.attemptId){
+      return job.stage==='validate-checkpoints'?'<p>Checkpoint scoring evidence is unavailable. Check the process logs.</p>':'';
+    }
+    const history={final:'Final only · Intermediate checkpoint scoring is skipped by design.',
+      periodic:'Periodic history · Only scheduled checkpoints and the final checkpoint are scored.',
+      all:'Every saved checkpoint is scheduled for scoring.'}[item.historyMode];
+    const summary='<p class="job-key">'+esc(history||'Validation history schedule unavailable.')+'</p>';
+    const progress=item.progress;
+    if(!progress){
+      const training=['train','resume'].includes(job.stage);
+      const awaiting=training||job.state==='queued';
+      return summary+'<p>'+(awaiting?'Saved scoring progress appears when checkpoint scoring starts.':
+        'No saved scoring progress is available. Check the process logs or open a completed report.')+'</p>';
+    }
+    const {completed,total,reused,updatedAt}=progress;
+    if(![completed,total,reused].every(Number.isSafeInteger)||reused<0||completed<reused||total<completed){
+      return summary+'<p>Saved scoring progress is unreadable. Check the process logs.</p>';
+    }
+    const recent=progress.attemptId===job.attemptId;
+    const scoring=job.stage==='validate-checkpoints';
+    const current=scoring&&job.state==='running'&&recent&&progress.state==='running';
+    const failed=scoring&&job.state==='failed'&&recent&&progress.state==='failed';
+    const unitLabel=current?'Current draw':failed?'Draw at failure':'Last reported draw';
+    const eta=progress.etaSeconds;
+    let publication='';
+    if(progress.state==='pairs_complete'){
+      publication=scoring&&['failed','cancelled','interrupted'].includes(job.state)?
+        'Draw receipts are saved. Open the scoring log to check where result publication stopped.':
+        'Draw receipts are saved. Checkpoint validation output is awaiting publication.';
+    }else if(progress.state==='completed'&&!scoring){
+      publication='Checkpoint validation output was published.';
+    }
+    return summary+`<p class="job-score-count"><strong>${showCount(completed)} of ${showCount(total)} draws complete</strong>`+
+      ` · ${showCount(reused)} verified reuse</p>`+
+      (publication?'<p class="job-key">'+publication+'</p>':'')+
+      `<div class="job-fields job-score-fields">${field(unitLabel,'Learner '+showCount(progress.policySeed)+
+        ' · episode '+showCount(progress.checkpointEpisode)+' · validation seed '+showCount(progress.trafficSeed))}`+
+      field('Last score update',stamp(updatedAt))+
+      (current&&completed<total&&Number.isFinite(eta)&&eta>=0?field('Estimated remaining',showCount(Math.ceil(eta))+' s'):'')+'</div>';
   }
   function failureDetail(job,stderr){
     if(job.state!=='failed')return null;
@@ -382,10 +434,12 @@ window.Jobs=(()=>{
   function show(requested){
     let selected=requested;
     const view=document.querySelector('#view');
-    document.querySelector('#toolbar').innerHTML=`<div class="wb-head"><div><h1>Execution</h1>
+    const toolbar=document.querySelector('#toolbar');
+    toolbar.innerHTML=`<div class="wb-head"><div><h1>Execution</h1>
       <p>Local jobs continue when you close this tab. Keep the server running.</p></div>
       <div class="wb-tools"><button id="jobsRefresh">Refresh</button></div></div>`;
-    window.Batch?.historyButton(document.querySelector('#toolbar .wb-tools'));
+    window.Batch?.historyButton(toolbar.querySelector('.wb-tools'));
+    const reconnect=toolbar.querySelector('#jobsRefresh');
     view.innerHTML=`<section class="job-workspace">
       <div class="job-connection" role="status"></div>
       <div class="job-layout"><section class="box job-sidebar"><h2>Local jobs</h2><p id="jobCounts" class="sub"></p>
@@ -413,6 +467,10 @@ window.Jobs=(()=>{
             <button hidden id="jobRecover" class="primary">Recover</button>
             <button hidden id="jobCancel">Cancel job</button></div>
           <section class="job-progress"><h3>Learner progress</h3><div class="job-table-scroll" id="jobLearners" tabindex="0" aria-label="Learner progress"></div></section>
+          <section class="job-progress" id="jobScoring" aria-labelledby="jobScoringHeading" hidden>
+            <div class="job-row"><h3 id="jobScoringHeading">Checkpoint scoring</h3><button id="jobScoringLog">View scoring log</button></div>
+            <div id="jobScoringProgress"></div>
+          </section>
           <details><summary>Job IDs, timestamps and exit code</summary><dl id="jobMeta"></dl></details>
         </section>
         <section class="box job-logbox">
@@ -444,6 +502,11 @@ window.Jobs=(()=>{
     el('#jobSettings').onclick=()=>Workbench.settings();
     el('#jobErrors').onclick=()=>{
       el('[data-stream="stderr"]').click();
+      el('#jobLog').focus();
+    };
+    el('#jobScoringLog').onclick=()=>{
+      const useErrors=job?.stage==='validate-checkpoints'&&job.state==='failed';
+      el(`[data-stream="${useErrors?'stderr':'stdout'}"]`).click();
       el('#jobLog').focus();
     };
     function pauseLog(value){
@@ -544,6 +607,9 @@ window.Jobs=(()=>{
       replaceMarkup(el('#jobMetrics'),field('Variant',j.variant+' / '+j.total)+field('Current stage',title[j.stage]||label(j.stage))+
         field('Attempt',j.attempt??'—')+field('Worker limit',j.workers??1));
       replaceMarkup(el('#jobLearners'),learnerProgress(j,observation(j)));
+      const scoring=scoringProgress(j);
+      replaceMarkup(el('#jobScoringProgress'),scoring);
+      el('#jobScoring').hidden=!scoring;
       const steps=j.investigation?[...stages,'analysis']:stages;
       const pos=steps.indexOf(j.stage==='resume'?'train':j.stage);
       replaceMarkup(el('#jobSteps'),steps.map((key,i)=>{
@@ -554,6 +620,7 @@ window.Jobs=(()=>{
           (atStage&&marker==='halted'?' · '+label(state):'')+'</li>';
       }).join(''));
       const retry=['failed','cancelled','interrupted'].includes(state);
+      const retryScoring=retry&&j.stage==='validate-checkpoints';
       const failure=failureDetail(j,failedAttempt===j.attemptId?logs.stderr:null);
       const hint=j.studyId&&retry&&!failure?.blocked?'Use study recover in the CLI or Python with the approved study ID and current attempt.':'';
       const explanations={
@@ -568,11 +635,14 @@ window.Jobs=(()=>{
       for(const b of node.querySelectorAll('#jobCancel,#jobResults,#jobStudy,#jobInvestigation'))b.disabled=!fresh;
       el('#jobStudy').hidden=!(j.studyId||j.reviewedEvaluation===true);
       el('#jobRecover').hidden=!!j.studyId||!retry;
+      el('#jobRecover').textContent=retryScoring?'Retry remaining validation':'Recover';
       el('#jobHelp').hidden=!retry&&state!=='unreadable';
       const disk=/no space left|disk (?:full|space)|free space|storage limit/i.test([failure?.text,j.message].join(' '));
       const next=failure?.blocked?'Recovery is blocked for this attempt.':
         state==='unreadable'?'Check the job files before relying on this history.':
         disk?'Free space on the output and temporary drives. Check local resource settings before recovery.':
+        retryScoring?(j.studyId?'Saved training and validation receipts remain on disk. Check the scoring log before recovering the study from the CLI.':
+          'Saved training and validation receipts remain on disk. Check the scoring log, then review the remaining draws.'):
         state==='cancelled'?'Saved files remain available. Recovery may repeat work since the last checkpoint.':
         /checkpoint/i.test(failure?.text||j.message)&&state==='failed'?'Check the saved model and its metadata before recovery. Keep the original files. If the checkpoint is invalid, review a separate draft in Studies.':
         state==='failed'&&j.stage==='report'?'The report is incomplete. Check the error log before retrying the reporting stage. Existing results may cover only part of this job.':
@@ -626,7 +696,7 @@ window.Jobs=(()=>{
           el('#jobChecked').textContent='';
           el('#jobResultError').textContent='';
         }
-        if(!selected){notice('');return}
+        if(!selected){notice('');reconnect.textContent='Refresh';return}
         const id=encodeURIComponent(selected);
         const status=await request('/jobs/'+id);
         if(ticket!==sequence||!active())return;
@@ -649,12 +719,14 @@ window.Jobs=(()=>{
         }
         fresh=true;
         draw(status);notice('');
+        reconnect.textContent='Refresh';
         el('#jobChecked').textContent='Checked '+new Date().toLocaleTimeString();
         drawLog();
       }catch(e){
         if(ticket===sequence&&active()){
           el('#jobChecked').textContent='Updates paused · last known data';
-          invalidate('Refresh unavailable. Displayed data may be stale. Check the local server and choose Refresh. '+e.message);
+          reconnect.textContent='Reconnect';
+          invalidate('Refresh unavailable. Displayed data may be stale. Check the local server and choose Reconnect. '+e.message);
           if(!el('#jobList').children.length)el('#jobList').textContent='Job list unavailable.';
         }
       }finally{
@@ -665,28 +737,48 @@ window.Jobs=(()=>{
       const j=job,stop=key==='cancel';
       if(!j||j.id!==selected||el(stop?'#jobCancel':'#jobRecover').disabled||document.getElementById('jobAction'))return;
       const {id:jobId,attemptId}=j;
+      const validation=!stop&&j.stage==='validate-checkpoints';
       const matches=row=>row?.id===jobId&&row.attemptId===attemptId&&row.definitionId===j.definitionId&&
         row.variant===j.variant&&row.stage===j.stage&&row.workers===j.workers&&
         (stop?['queued','running'].includes(row.state):row.state===j.state&&!row.studyId);
       const current=()=>active()&&fresh&&selected===jobId&&matches(job);
       if(!attemptId){notice('Attempt ID unavailable. Refresh the job before continuing.');return}
+      let reviewed;
+      async function preview(){
+        const result=await request('/recover-preview',{jobId,attemptId});
+        if(!current()||result.jobId!==jobId||result.attemptId!==attemptId||result.variant!==j.variant){
+          throw Error('The job or attempt has changed.');
+        }
+        const {total,completed,reused,remaining,ready,reasons}=result;
+        if(!ready)throw Error(reasons?.join(' ')||'Saved validation evidence is unavailable.');
+        if(![total,completed,reused,remaining].every(Number.isSafeInteger)||
+            remaining<0||completed<reused||reused<0||remaining+completed!==total){
+          throw Error('The saved validation work could not be reconciled.');
+        }
+        return result;
+      }
       const actionText=stop ?
         (j.state==='queued'?'Cancel the approved queued attempt. If it starts before cancellation, uncommitted progress may be lost.':
           'Request a stop. Progress since the last durable checkpoint may be lost. Existing files stay on disk.') :
         'Queue another local attempt with the reviewed configuration and worker limit. Training can replay work since the last durable checkpoint. A failed later stage is retried directly.';
-      const {accept,dialog}=modal('jobAction',stop?'Cancel this job?':'Recover this job?',
+      const {accept,dialog,body,error}=modal('jobAction',stop?'Cancel this job?':validation?'Retry remaining validation?':'Recover this job?',
         `<p>Job ${esc(short(j.id))} · Variant ${esc(j.variant)} · ${esc(title[j.stage]||label(j.stage))}</p>
          <p>Attempt ${esc(j.attempt)} <code>${esc(attemptId)}</code></p>
          <p>Definition <code>${esc(j.definitionId||'Unavailable')}</code> · Worker limit ${esc(j.workers??1)}</p>
-         <p class="job-warning">${actionText}</p>`,
-        stop?'Confirm cancellation':'Start recovery',async()=>{
+         ${validation?'<div id="jobScoreRetry"><p role="status">Verifying saved validation receipts…</p></div>':`<p class="job-warning">${actionText}</p>`}`,
+        stop?'Confirm cancellation':validation?'Approve validation retry':'Start recovery',async()=>{
           try{
             if(!current())
               throw Error('The job or attempt has changed.');
             const latest=await request('/jobs/'+encodeURIComponent(jobId));
             if(!current()||!matches(latest))
               throw Error('The job or attempt has changed.');
-            if(!stop&&latest.state==='failed'){
+            if(validation){
+              const checked=await preview();
+              if(['total','completed','reused','remaining'].some(key=>checked[key]!==reviewed[key])){
+                throw Error('The saved validation work has changed. Review the new remaining draws.');
+              }
+            }else if(!stop&&latest.state==='failed'){
               if(failureDetail(latest,null)?.blocked)throw Error('The current attempt is blocked by its recording cap.');
               const latestLogs=await request('/logs/'+encodeURIComponent(jobId));
               if(failureDetail(latest,latestLogs.stderr)?.blocked)throw Error('An unchanged recovery would reuse the exhausted recording cap.');
@@ -706,7 +798,20 @@ window.Jobs=(()=>{
       dialog.addEventListener('close',()=>{
         if(active()&&document.activeElement===document.body)el('#jobTitle').focus();
       });
-      accept.disabled=false;
+      if(!validation){accept.disabled=false;return}
+      const panel=body.querySelector('#jobScoreRetry');
+      preview().then(result=>{
+        if(!dialog.open)return;
+        reviewed=result;
+        panel.innerHTML='<div class="job-fields">'+field('Scheduled draws',showCount(result.total))+
+          field('Verified for reuse',showCount(result.reused))+field('Draws remaining',showCount(result.remaining))+'</div>'+
+          '<p class="job-warning">Recovery starts at checkpoint scoring for this variant. Existing training is retained. The job will continue through its remaining approved stages and variants.</p>';
+        accept.disabled=false;
+      }).catch(problem=>{
+        if(!dialog.open)return;
+        error(problem.message);
+        panel.innerHTML='<p>Check the scoring log and the saved run. In Results, open compatible saved evidence and choose Score saved checkpoints to create a separate scoring request.</p>';
+      });
     }
     el('#jobStudy').onclick=async()=>{
       if(!fresh||!(job?.studyId||job?.reviewedEvaluation===true)||job.id!==selected||document.getElementById('studyDetails'))return;
@@ -751,7 +856,7 @@ window.Jobs=(()=>{
         }
       }finally{opening=false}
     };
-    document.querySelector('#jobsRefresh').onclick=refresh;
+    reconnect.onclick=refresh;
     refresh();
   }
   return {prepare,show};

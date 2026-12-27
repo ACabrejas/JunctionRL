@@ -111,6 +111,31 @@ def test_resource_estimate_is_pinned_in_batch_review(tmp_path):
     assert not cloud.calls
 
 
+def test_validation_history_and_seeds_are_bound_to_the_cost_review(tmp_path, preview):
+    config = preview["definition"]["variants"][0]["config"]
+    config["validation"]["history"] = {"mode": "final"}
+    cloud = FakeCloud()
+    job = BatchOperator(tmp_path / "job.sqlite", run=cloud)
+    receipt = job.prepare(config, **TARGET, resources={"estimated_wall_seconds": 300})
+    approval(job, receipt)
+    review = receipt["review"]
+    plan = json.loads(review["files"]["plan.json"])
+    assert plan["resources"]["estimated_wall_seconds"] == 300
+    assert plan["resolved"]["validation"] == config["validation"]
+    assert job.budget()["allowed"]
+    for change in ("history", "seeds"):
+        altered = json.loads(json.dumps(review))
+        edited = json.loads(altered["files"]["plan.json"])
+        if change == "history":
+            edited["resolved"]["validation"]["history"] = {"mode": "all"}
+        else:
+            edited["resolved"]["training"]["traffic_seeds"].reverse()
+        altered["files"]["plan.json"] = json.dumps(edited, indent=2, sort_keys=True) + "\n"
+        view = budget.view(tmp_path, altered, receipt["review_sha256"])
+        assert not view["allowed"] and view["approval"] is None
+    assert not cloud.calls
+
+
 def test_study_reconcile_works_in_preview_only_workspace(tmp_path, preview):
     receipt = study.dispatch(tmp_path, "prepare", preview)
     review = receipt["review"]

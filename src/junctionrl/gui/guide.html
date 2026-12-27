@@ -123,24 +123,25 @@ JunctionRL · Operator guide</div>
 <dt>How far ahead does a reward matter?</dt>
 <dd>Under <strong>Reward &amp; discount</strong>, gamma of 0.99 gives the next decision’s reward 99% of its immediate weight. After about 69 decisions its weight halves. That takes about 621 seconds at 9 s and 414 seconds at 6 s. Both exceed the demo’s 108 seconds. Physical-time linking derives gamma from a time constant and changes how rewards within a decision are scored.</dd>
 <dt>How much training happens?</dt>
-<dd>Open <strong>Advanced parameters</strong>. With six rollout decisions, one learner has at most six samples available per PPO batch, even if you request 32. A rollout can cross an episode or checkpoint boundary. Review the effective settings and extra decisions before comparing methods.</dd>
+<dd>Open <strong>Advanced parameters</strong>. With six rollout decisions, one learner has at most six samples available per PPO batch, even if you request 32. Use controller defaults clears the rollout and batch overrides. Check the new workload before saving. A rollout can cross an episode or checkpoint boundary. Review the effective settings and extra decisions before comparing methods.</dd>
 </dl>
 <p class="example"><strong>Check a longer budget.</strong> With 1,500 episodes of 3,600 seconds and a 6-second interval, one learner requests 600 decisions per episode. That is 900,000 decisions and 5,400,000 simulated training seconds. A six-step PPO rollout divides this schedule evenly. Saving every five episodes gives 300 planned checkpoint boundaries.</p>
 <a class="back" href="#topics">Back to tasks ↑</a>
 </section>
 <section id="budget" tabindex="-1">
 <h2>Check seeds and storage</h2>
-<p>Open <strong>Study → Seeds</strong>. A seed is a repeatable starting value. These are the demo settings.</p>
+<p>Open <strong>Study → Learners and traffic</strong>. A seed is a repeatable starting value. For a new demo, leave <strong>Vary traffic</strong> selected. A longer study extends the same arrival sequence. Each variant uses the same order up to its requested length. Fixed source windows use the available observations again.</p>
 <dl>
-<dt>Learner seeds · 11</dt>
-<dd>One trained policy per variant. Add independent learner seeds to study variation across training runs.</dd>
-<dt>Training traffic · 101 through 106</dt>
-<dd>Use six arrival schedules in order. Longer training cycles through the list again.</dd>
-<dt>Validation traffic · 23</dt>
-<dd>Check saved learners on a separate schedule. If you enter 101, choose the overlap message in <strong>Settings to resolve</strong> and restore 23.</dd>
-<dt>Held-out traffic · 24 and 25</dt>
-<dd>Reserve these schedules for the final comparison. Keep all traffic lists disjoint and preserve their order across variants.</dd>
+<dt>Learner repeats</dt>
+<dd>The demo trains one policy per variant. Increase this count to study differences between independent training runs.</dd>
+<dt>Training traffic</dt>
+<dd>The first six demo schedules use 101 through 106. For a controlled repeat choose <strong>Repeat a fixed set</strong>. Enter 1 to repeat one schedule, or 10 to cycle through ten. A partial cycle starts at the beginning of the set.</dd>
+<dt>Validation and held-out draws</dt>
+<dd>The demo uses 23 to check learners and reserves 24 and 25 for the final comparison. Training longer leaves both counts unchanged.</dd>
+<dt>Advanced seeds</dt>
+<dd>Older drafts and imported definitions keep their exact order. Short lists repeat. To edit a position, paste a list, generate a range or reuse a saved order, preview the changes first. If validation overlaps training, choose a different value for the indicated position. Apply the preview and check the ordered lists in Review.</dd>
 </dl>
+<p>Under <strong>Saves and validation</strong>, choose how often to save a model for recovery. <strong>Final only</strong> skips intermediate validation. Choose <strong>Periodic</strong> with a multiple of the save interval, or <strong>Every saved checkpoint</strong>. Saving every 5 episodes and validating every 50 gives 30 scores per validation draw over 1,500 episodes when updates align. A model saved after a threshold counts once. The last model is included once, even for a partial interval. Inspect the forecast in Review. When timing depends on actions, check actual saved episodes in Results.</p>
 <p>The demo comparison requests 2 × 6 × 108 = <strong>1,296 simulated training seconds</strong>. Add validation and held-out work. Simulated seconds describe traffic exposure. Elapsed time depends on the machine and the workload.</p>
 <p class="warning"><strong>Before extending the demo</strong>, check <strong>Study → Recording</strong>. Its 1,000,000-byte cap applies to each learner’s decision files. Recording can stop training when the next episode would exceed that limit. Models, logs and temporary files use additional space.</p>
 <p>Choose a suitable cap or leave <strong>Recording cap per learner (bytes)</strong> blank to rely on free-space protection. Check both output and temporary drives in advance. See <strong>Settings → Local resources</strong> for the reserve setting. A free-space check cannot guarantee that the study will fit.</p>
@@ -174,6 +175,8 @@ JunctionRL · Operator guide</div>
 </section>
 <section id="recover" tabindex="-1">
 <h2>Find or recover a job</h2>
+<p>Live learner activity can be ahead of the last recoverable checkpoint. During checkpoint scoring, follow completed draws and verified reuse. Wait for publication even when the count reaches the total. If the connection drops, choose <strong>Reconnect</strong>. For a stopped scoring stage, choose <strong>Retry remaining validation</strong>, check the saved and remaining counts and confirm the same job and attempt.</p>
+<p>For a separate analysis open <strong>Results → Overview → Score saved checkpoints</strong>. Choose the latest model, specific saved episodes or a range. A stride of 2 takes every second saved model in the range. Review the original validation draws and selected episodes. Loading a model can execute code. Only approve models from a source you trust. If a file is missing, restore the complete run and its compatible software. Reconnect before retrying a lost reply. Export the separate supplemental evidence. The original validation and held-out scores stay unchanged.</p>
 <p>In <strong>Execution</strong>, match the job and variant. Expand <strong>Job IDs, timestamps and exit code</strong> to check the attempt. A job can have several attempts. Closing a tab leaves running work alone. Reopening the same workspace can dispatch already approved queued work.</p>
 <dl>
 <dt>Progress looks stuck</dt>

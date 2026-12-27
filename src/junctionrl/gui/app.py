@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from hashlib import sha256
-from .adapter import load_run, capabilities, validate_config, load_catalog_entry, load_series, load_episode, expand_runs
+from .adapter import load_run, capabilities, load_catalog_entry, load_series, load_episode, expand_runs
 from contextlib import nullcontext
 from .draft_store import MAX_BYTES, Conflict, pinned, read_entries, save_entry, study_index
 
@@ -37,7 +37,12 @@ class WorkbenchServer(ThreadingHTTPServer):
 
 
 def source_id(run):
-    identity = [run["config"], run["started_at"], run["learner"]["checkpoint"]]
+    config = run["config"]
+    if run.get("template") and "history" in config["validation"]:
+        # The starter is a workspace anchor, not a run. A new demo default must
+        # not detach earlier drafts. Real results keep their full config identity.
+        config = dict(config, validation={k: v for k, v in config["validation"].items() if k != "history"})
+    identity = [config, run["started_at"], run["learner"]["checkpoint"]]
     if run.get("learnerCount", 1) > 1:
         identity.append(run["learner"]["seed"])
     return sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
@@ -63,6 +68,9 @@ def initialize(server, roots, workspace, *, batch_preview=False, batch_live=Fals
     server.batch_run = None
     server.guard = RLock()
     server.pending = {}
+    server.score_reviews = {}
+    server.score_failures = {}
+    server.active_score = None
     configure_runs(server, roots)
     from .runner import resume_queue
 
@@ -240,11 +248,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers.get("Content-Length", 0))
             if not 0 < size <= MAX_BYTES:
-                return self.reply({"error": "Request exceeds the local editor limit."}, 413)
+                return self.reply({"error": "This request exceeds 256 KiB. Reduce the number of variants or use the CLI."}, 413)
             data = json.loads(self.rfile.read(size))
             if self.path in ("/budget/read", "/budget/save"):
                 session = self.headers.get_all("X-JunctionRL-Settings-Session", [])
                 return self.reply(_settings(self.server, self.path, data, session))
+            if self.path in ("/scores/preview", "/scores/run", "/scores/status"):
+                from .score_actions import scores
+                return self.reply(scores(self.server, self.path.split("/")[-1], data, source_id))
             if self.path == "/study/preview":
                 from .. import study
 
@@ -316,14 +327,24 @@ class Handler(BaseHTTPRequestHandler):
                                 and other["draft"] == draft):
                             other["submitted"] = key
                 return self.reply(receipt)
-            if self.path in ("/cancel", "/recover", "/results"):
+            if self.path in ("/cancel", "/recover", "/recover-preview", "/results"):
                 from . import runner
                 if self.path == "/results":
                     return self.reply(results(self.server, data["jobId"]))
+                if self.path == "/recover-preview":
+                    return self.reply(runner.preview_validation_recovery(
+                        self.server.jobs_root, data["jobId"], data["attemptId"]))
                 if self.path == "/recover" and "studyId" in runner.status(self.server.jobs_root, data["jobId"]):
                     raise ValueError("Recover this external study using study recover and the approved study ID.")
                 op = runner.cancel if self.path == "/cancel" else runner.recover
                 return self.reply(op(self.server.jobs_root, data["jobId"], data["attemptId"]))
+            if self.path == "/validation-page":
+                from ..experiments.exposure import validation_schedule_page
+                from .adapter import validate_config
+                checked = validate_config(data["config"])
+                if checked["errors"]:
+                    raise ValueError(checked["errors"][0]["message"])
+                return self.reply(validation_schedule_page(checked["config"], offset=data["offset"]))
             if self.path == "/validate":
                 configs = data["configs"]
                 if not isinstance(configs, list) or not 1 <= len(configs) <= 6:
@@ -332,7 +353,8 @@ class Handler(BaseHTTPRequestHandler):
                     for split in ("training", "validation", "evaluation"):
                         if not isinstance(config[split]["traffic_seeds"], list):
                             raise ValueError("Explicit traffic seed lists are required.")
-                return self.reply([validate_config(c) for c in configs])
+                from .execution import preview_variants
+                return self.reply(preview_variants(configs, data.get("seedPolicy")))
             if self.path == "/drafts":
                 return self.reply(save_entry(self.server.library, data))
             self.send_error(404)
@@ -421,6 +443,7 @@ class Handler(BaseHTTPRequestHandler):
                 if op == "data":
                     run = starter() if root is None else load_run(root, seed)
                     run["source"] = source_id(run)
+                    run["index"] = int(index)
                     return self.reply(run)
                 else:
                     if root is None:

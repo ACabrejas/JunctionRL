@@ -21,6 +21,261 @@ window.Planner=(()=>{
   const inputName=id=>id==='traffic_v1'?'Scaled traffic and stage indicators (traffic_v1)':id==='raw'?'Raw observation (raw)':id;
   const rewardName=id=>id==='queue_sum'?'Negative accumulated queue (queue_sum)':id==='queue_squared'?'Negative accumulated squared queues (queue_squared)':id?.replaceAll('_',' ');
   const referenceName=id=>referenceNames[id]??id;
+  const seedNames={
+    'training.policy_seeds':'Learner seeds','training.traffic_seeds':'Training traffic',
+    'validation.traffic_seeds':'Validation traffic','evaluation.traffic_seeds':'Held-out traffic'
+  };
+  const seedCounts={
+    'training.policy_seeds':'learners','training.traffic_seeds':'repeat_every',
+    'validation.traffic_seeds':'validation','evaluation.traffic_seeds':'evaluation'
+  };
+  const historyNames={final:'Final only',periodic:'Periodic',all:'Every saved checkpoint'};
+  const seedMode=d=>d.seedPolicy?.mode??'explicit';
+  const fixedTraffic=d=>d.config.environment.demand==='tempe_observed';
+  const options=(labels,current)=>Object.entries(labels).map(([id,label])=>
+    `<option value="${esc(id)}" ${id===current?'selected':''}>${esc(label)}</option>`).join('');
+  const countLabel=(n,label)=>num(n)+' '+label+(n===1?'':'s');
+  const sameOrder=(a,b)=>a.length===b.length&&a.every((value,i)=>value===b[i]);
+  const numericValue=input=>Number.isFinite(input.valueAsNumber)?input.valueAsNumber:null;
+  const write=(config,path,value)=>{
+    const [group,key]=path.split('.');
+    config[group][key]=value;
+  };
+
+  function seedFields(d,field){
+    const mode=seedMode(d),fixed=fixedTraffic(d);
+    const description=fixed?'Traffic comes from fixed source windows. Training reuses eligible windows in order. Validation and held-out windows are separate.':
+      mode==='explicit'?'This study preserves its saved seed order. Each variant uses the same training sequence. Validation and held-out traffic are separate.':
+      mode==='repeat'?'Each learner cycles through the same set of training traffic in order. Validation and held-out traffic are separate.':
+      'Traffic varies each requested episode. All variants face the same sequence, and shorter variants use its prefix. Validation and held-out traffic are separate.';
+    const policy=d.seedPolicy??{};
+    return `<section class="d-block box" aria-labelledby="d-seeds-title">
+      <h2 id="d-seeds-title" tabindex="-1">Learners and traffic</h2><p class="sub" id="d-seeds-note">${description}</p>
+      <div class="d-pair d-study-fields">
+        <div><label for="plan-seedPolicy.mode">Training traffic</label>
+          <select id="plan-seedPolicy.mode" data-field="seedPolicy.mode" aria-describedby="d-seeds-note" ${fixed?'disabled':''}>
+            ${fixed?'<option>Fixed source windows</option>':options({automatic:'Vary traffic',repeat:'Repeat a fixed set',...(mode==='explicit'?{explicit:'Use exact seed order'}:{})},mode)}
+          </select></div>
+        ${mode==='repeat'&&!fixed?field('seedPolicy.repeat_every','Repeat every (episodes)',policy.repeat_every):''}
+        ${mode!=='explicit'?[
+          ['learners','Learner repeats','training.policy_seeds'],
+          ['validation','Validation draws','validation.traffic_seeds'],
+          ['evaluation','Held-out draws','evaluation.traffic_seeds']
+        ].filter(([key])=>!fixed||key==='learners').map(([key,label,path])=>
+          field('seedPolicy.'+key,label,policy[key]??at(d.config,path).length)).join(''):''}
+      </div>
+      <div id="d-seed-preview" aria-live="polite"></div>
+      <details class="d-seed-advanced" id="seedAdvanced"><summary>Advanced seeds</summary>
+        <p class="sub">Reuse a seed order with the same scenario and demand to reproduce the traffic assignment. Exact lists cycle if they are shorter than the requested run.</p>
+        <div class="d-pair d-study-fields">
+          <div><label for="seedAction">Edit method</label><select id="seedAction">
+            ${options({position:'Change one seed by position',paste:'Paste an ordered list',range:'Generate a range',saved:'Reuse a saved draft’s order',keep:'Keep the resolved seed order'},'position')}</select></div>
+          <div id="seedGroupField"><label for="seedGroup">Seed group</label><select id="seedGroup">${options(seedNames,'training.traffic_seeds')}</select></div>
+        </div>
+        <p id="seedOrder" class="sub" hidden></p>
+        <div id="seedEditFields"></div>
+        <div class="d-actions d-pad"><button type="button" id="previewSeeds">Preview seed changes</button>
+          <button type="button" id="applySeeds" disabled>Apply seed changes</button></div>
+        <div id="seedEditStatus" class="d-seed-status" role="status"></div>
+      </details></section>`;
+  }
+
+  function updateSeeds(host,d,result){
+    const variants=result?.variants;
+    const desired=host.parentElement.querySelector('#seedGroup');
+    showSeedOrder(host.parentElement.querySelector('#seedOrder'),desired.value,variants?.[0]?.config);
+    if(result?.errors.length||!variants?.length){
+      host.textContent='';
+      return;
+    }
+    let html='';
+    if(seedMode(d)==='repeat'&&!fixedTraffic(d)){
+      html='<ul class="d-seed-cycles">'+variants.map(({label,config})=>{
+        const size=config.training.traffic_seeds.length;
+        const episodes=config.training.episodes;
+        const whole=Math.floor(episodes/size),tail=episodes%size;
+        return `<li>${variants.length>1?'<b>'+esc(label)+'</b> · ':''}${countLabel(size,'schedule')} · ${countLabel(whole,'full cycle')}${tail?' · '+countLabel(tail,'episode')+' from the start of the set':''}</li>`;
+      }).join('')+'</ul>';
+    }
+    if(seedMode(d)==='explicit'||fixedTraffic(d)){
+      const c=variants[0].config;
+      html=`<p class="sub d-pad">${countLabel(c.training.policy_seeds.length,'learner')} · ${countLabel(c.validation.traffic_seeds.length,'validation draw')} · ${countLabel(c.evaluation.traffic_seeds.length,'held-out draw')}</p>`;
+    }
+    if(host.innerHTML!==html)host.innerHTML=html;
+  }
+
+  function showSeedOrder(host,path,config){
+    const values=config&&at(config,path);
+    host.hidden=!values?.length||host.closest('details').querySelector('#seedGroupField').hidden;
+    if(host.hidden)return;
+    const shown=values.slice(0,10).map(num).join(', ');
+    host.textContent=(values.length>10?'First 10 of '+num(values.length)+' seeds · ':'Current order · ')+shown;
+  }
+
+  function bindSeeds(container,api,rerender){
+    const d=api.draft;
+    const find=id=>container.querySelector('#'+id);
+    const mode=container.querySelector('[data-field="seedPolicy.mode"]');
+    mode.onchange=()=>{
+      const {repeat_every,...counts}=d.seedPolicy??{};
+      const next=mode.value==='repeat'?{
+        ...counts,mode:'repeat',repeat_every:d.config.training.traffic_seeds.length
+      }:{...counts,mode:'automatic'};
+      api.change('seedPolicy',next);
+      rerender('[data-field="seedPolicy.mode"]');
+    };
+    const action=find('seedAction'),group=find('seedGroup'),editor=find('seedEditFields');
+    const preview=find('previewSeeds'),apply=find('applySeeds'),status=find('seedEditStatus');
+    let request,staged,saved=[],listRevision=0;
+    function clear(){
+      request?.abort();
+      staged=null;
+      apply.disabled=true;
+      preview.disabled=false;
+      preview.removeAttribute('aria-busy');
+      status.textContent='';
+    }
+    function numberField(id,label,min){
+      return `<div><label for="${id}">${label}</label><input id="${id}" type="number" min="${min}" step="1"></div>`;
+    }
+    async function showEditor(){
+      clear();
+      const revision=++listRevision;
+      find('seedGroupField').hidden=['saved','keep'].includes(action.value);
+      showSeedOrder(find('seedOrder'),group.value,api.checked()?.variants[0]?.config);
+      if(action.value==='saved'){
+        editor.innerHTML='<p class="sub">Looking for saved drafts…</p>';
+        preview.disabled=true;
+        try{
+          const studies=await api.savedSeedStudies();
+          if(!editor.isConnected||revision!==listRevision)return;
+          saved=studies;
+          editor.innerHTML=saved.length?`<label for="seedSaved">Saved draft</label><select id="seedSaved">${options(Object.fromEntries(saved.map((draft,i)=>[i,draft.name+' · '+draft.scenario+' · revision '+draft.revision])),'0')}</select>`:
+            '<p class="sub">Save a draft to reuse its ordered seeds here.</p>';
+          preview.disabled=!saved.length;
+        }catch{
+          if(editor.isConnected&&revision===listRevision)editor.textContent='Could not read saved drafts. Choose the edit method again to retry.';
+        }
+      }else if(action.value==='keep'){
+        editor.innerHTML='<p class="sub">Copy the resolved lists into an exact seed order for this draft.</p>';
+      }else if(action.value==='paste'){
+        editor.innerHTML='<label for="seedPaste">Ordered seeds</label><textarea id="seedPaste" rows="3" placeholder="11, 12, 13" aria-describedby="seedPasteHint"></textarea><p class="d-field-hint" id="seedPasteHint">Separate whole numbers with commas or whitespace.</p>';
+      }else{
+        editor.innerHTML='<div class="d-pair d-study-fields">'+(action.value==='range'?
+          numberField('seedStart','First seed',0)+numberField('seedCount','Number of seeds',1):
+          numberField('seedPosition','Position (starts at 1)',1)+numberField('seedReplacement','New seed',0))+'</div>';
+      }
+    }
+    function integer(id,min,max=Number.MAX_SAFE_INTEGER){
+      const field=find(id),n=numericValue(field);
+      if(Number.isSafeInteger(n)&&n>=min&&n<=max)return n;
+      field.focus();
+      throw Error('Enter a whole number from '+num(min)+' to '+num(max)+' for '+field.labels[0].textContent.toLowerCase()+'.');
+    }
+    function proposed(original){
+      if(action.value==='paste'){
+        const list=find('seedPaste').value.trim().split(/[,\s]+/);
+        const invalid=list.findIndex(text=>!/^\d+$/.test(text)||!Number.isSafeInteger(Number(text)));
+        if(invalid!==-1){
+          find('seedPaste').focus();
+          throw Error('Enter a whole seed at position '+num(invalid+1)+'.');
+        }
+        return list.map(Number);
+      }
+      if(action.value==='range'){
+        const start=integer('seedStart',0,2147483647);
+        const count=integer('seedCount',1);
+        if(count>128*1024)throw Error('This range exceeds the 256 KiB Workbench request limit. Choose a smaller range.');
+        if(start+count-1>2147483647)throw Error('The last seed must be at most 2,147,483,647. Reduce the start or count.');
+        return Array.from({length:count},(_,i)=>start+i);
+      }
+      const index=integer('seedPosition',1,original.length)-1;
+      return original.with(index,integer('seedReplacement',0,2147483647));
+    }
+    function describe(before,after){
+      return Object.entries(seedNames).map(([path,name])=>{
+        const old=at(before,path),next=at(after,path),positions=[];
+        let changed=0;
+        for(let i=0;i<Math.max(old.length,next.length);i++){
+          if(old[i]===next[i])continue;
+          changed++;
+          if(positions.length<8)positions.push('Position '+num(i+1)+' · '+num(old[i])+' → '+num(next[i]));
+        }
+        return changed?`<div><b>${esc(name)}</b> · ${num(old.length)} → ${num(next.length)} seeds
+          <ul>${positions.map(text=>'<li>'+esc(text)+'</li>').join('')}${changed>positions.length?'<li>'+num(changed-positions.length)+' more changed positions</li>':''}</ul></div>`:'';
+      }).join('');
+    }
+    async function resolve(draft,signal){
+      const result=draft===d?api.checked():null;
+      const checked=result??await api.checkSeeds(draft,signal);
+      if(checked.errors.length)throw Error(checked.errors[0].message);
+      return checked.variants[0].config;
+    }
+    preview.onclick=async()=>{
+      clear();
+      const controller=new AbortController(),revision=d.revision;
+      request=controller;
+      const live=()=>editor.isConnected&&!controller.signal.aborted&&d.revision===revision;
+      preview.setAttribute('aria-busy','true');
+      status.textContent='Checking the proposed seed order…';
+      try{
+        const current=seedMode(d)==='explicit'?d.config:await resolve(d,controller.signal);
+        if(!live())return;
+        const candidate=structuredClone(d);
+        const reuse=action.value==='saved';
+        const source=reuse?await resolve(await api.draftForSeeds(saved[Number(find('seedSaved').value)]),controller.signal):current;
+        if(!live())return;
+        const changeList=!reuse&&action.value!=='keep';
+        const path=group.value;
+        const repeats=seedMode(d)==='repeat'&&changeList;
+        if(!repeats)for(const field of Object.keys(seedNames))write(candidate.config,field,[...at(source,field)]);
+        if(changeList)write(candidate.config,path,proposed(at(current,path)));
+        candidate.seedPolicy=repeats?{...d.seedPolicy,[seedCounts[path]]:at(candidate.config,path).length}:{mode:'explicit'};
+        const checked=await api.checkSeeds(candidate,controller.signal);
+        if(!live())return;
+        if(checked.errors.length){
+          const issue=checked.errors[0];
+          const detail=action.value==='position'?seedNames[path]+' position '+find('seedPosition').value+' · ':'';
+          throw Error(detail+(seedNames[issue.path]?seedNames[issue.path]+' · ':'')+issue.message);
+        }
+        const exact=checked.variants[0].config;
+        if(changeList&&!sameOrder(at(candidate.config,path),at(exact,path))||
+           repeats&&Object.keys(seedNames).some(field=>field!==path&&!sameOrder(at(current,field),at(exact,field))))
+          throw Error('The proposed values conflict with the resolved seed order. Choose values outside the other traffic splits.');
+        const difference=describe(current,exact);
+        if(!difference&&seedMode(d)===candidate.seedPolicy.mode){
+          status.textContent='The ordered seed lists match. There are no changes to apply.';
+          return;
+        }
+        staged={revision,changes:{seedPolicy:candidate.seedPolicy,
+          ...Object.fromEntries((repeats?[path]:Object.keys(seedNames)).map(field=>[field,at(exact,field)]))}};
+        status.innerHTML=(difference||'<p>The ordered seed lists match.</p>')+'<p>'+
+          (repeats?'The training set keeps repeating in this order.':'The draft will use exact seed lists.')+'</p>';
+        apply.disabled=false;
+      }catch(error){
+        if(live())status.textContent=error.message;
+      }finally{
+        if(editor.isConnected&&request===controller)preview.removeAttribute('aria-busy');
+        if(!live()&&request===controller&&editor.isConnected)status.textContent='The draft changed. Preview the seed changes again.';
+      }
+    };
+    apply.onclick=()=>{
+      if(!staged||d.revision!==staged.revision){
+        clear();status.textContent='The draft changed. Preview the seed changes again.';
+        return;
+      }
+      api.applySeeds(staged.changes);
+      rerender('#previewSeeds');
+      find('seedEditStatus').textContent='Seed changes applied. Use Undo to restore the previous order.';
+    };
+    group.onchange=()=>{
+      clear();
+      showSeedOrder(find('seedOrder'),group.value,api.checked()?.variants[0]?.config);
+    };
+    editor.oninput=clear;
+    action.onchange=showEditor;
+    showEditor();
+  }
   const dropoutFields={lane_id:'Incoming queue lane',seed:'Fault seed',start_s:'Window start (s)',
     end_s:'Window end (s)',duration_s:'Dropout duration (s)'};
   const dropoutHelp={
@@ -103,25 +358,26 @@ window.Planner=(()=>{
   }
   function fields(container,api){
     const d=api.draft, config=d.config, training=config.training, rec=training.recording;
-    const field=(path,label,list=false,desc='',min=1)=>{
-      const raw=path==='workers'?d.workers:path==='training.recording.every_episodes'&&!Object.hasOwn(rec,'every_episodes')?1:at(config,path);
+    const field=(path,label,raw,desc='',min=1)=>{
       return `<div><label for="plan-${path}">${esc(label)}</label>
         ${desc?`<p class="d-field-hint" id="hint-${path}">${esc(desc)}</p>`:''}
-        <input id="plan-${path}" data-field="${path}" ${list?'type="text"':'type="number" min="'+min+'" step="1"'}
-        ${desc?`aria-describedby="hint-${path}${list?' d-seed-format':''}"`:''}
-        value="${esc(list?raw.join(', '):raw??'')}" ${path.endsWith('.byte_limit')?'placeholder="No explicit limit"':''}></div>`;
+        <input id="plan-${path}" data-field="${path}" type="number" min="${min}" step="1"
+        ${desc?`aria-describedby="hint-${path}"`:''}
+        value="${esc(raw??'')}" ${path.endsWith('.byte_limit')?'placeholder="No explicit limit"':''}></div>`;
     };
     const benchmark=api.caps.evaluationControls?.benchmark?.config;
     const onBenchmark=config.environment.scenario===benchmark?.environment.scenario;
     const demandOptions=onBenchmark?['tempe_observed']:api.caps.demands.filter(v=>v!==benchmark?.environment.demand);
     const choices={'environment.reward':api.caps.rewards,'environment.demand':demandOptions,'algorithm.inputs':api.caps.inputs};
     const {path,values}=d.comparison,base=path?at(config,path):null;
-    const options=choices[path];
+    const alternatives=choices[path];
+    const history=config.validation.history;
     container.innerHTML=`<nav class="d-jump" aria-label="Study settings">
       <button data-edit="comparison.path">Alternatives</button>
-      <button data-edit="training.policy_seeds">Seeds</button>
+      <button data-edit="training.episodes">Training</button>
+      <button data-edit="seedPolicy.mode">Learners and traffic</button>
+      <button data-edit="validation.history.mode">Saves and validation</button>
       ${api.caps.evaluationControls?'<button data-edit="evaluation.reference_controllers">Evaluation</button>':''}
-      <button data-edit="training.episodes">Budget</button>
       <button data-edit="training.recording.profile">Recording</button>
       <button data-edit="workers">Workers</button>
     </nav><div class="d-block box">
@@ -133,38 +389,59 @@ window.Planner=(()=>{
           <select id="factor" data-field="comparison.path">${Object.entries(factors).filter(([k])=>!onBenchmark||k!=='environment.demand'||k===path).map(([k,v])=>'<option value="'+k+'" '+(path===k?'selected':'')+'>'+v+'</option>').join('')}</select></div>
         <div><b>Baseline</b><div class="d-static">${esc(value(base))}</div></div>
       </div>
-      ${options?`<fieldset class="d-options" data-field="comparison.values" tabindex="-1"><legend>Alternatives</legend>${[...new Set([...options,...values])].filter(v=>v!==base||values.includes(v)).map(v=>`<label><input type="checkbox" value="${esc(v)}" ${values.includes(v)?'checked':''}> ${esc(v)}${v===base?' (now the baseline)':''}</label>`).join('')}</fieldset>`:
+      ${alternatives?`<fieldset class="d-options" data-field="comparison.values" tabindex="-1"><legend>Alternatives</legend>${[...new Set([...alternatives,...values])].filter(v=>v!==base||values.includes(v)).map(v=>`<label><input type="checkbox" value="${esc(v)}" ${values.includes(v)?'checked':''}> ${esc(v)}${v===base?' (now the baseline)':''}</label>`).join('')}</fieldset>`:
         `<div class="d-alt"><label for="alternatives">Alternative values for ${esc(factors[path]??'selected setting')}</label>
           <p class="d-field-hint" id="hint-alternatives">Enter up to five different whole numbers separated by commas. Each value adds a variant with the same seeds.</p>
           <input data-field="comparison.values" id="alternatives" aria-describedby="hint-alternatives" placeholder="${path==='environment.decision_s'?'e.g. 6, 12':'Enter values'}" value="${esc(values.join(', '))}"></div>`}
       <div id="matrix"></div>
       </div>
-      <div class="d-block box"><h2>Learners and traffic ${help('Learner seeds start separate training runs. Traffic seeds pick repeatable arrival schedules. Use different traffic seeds for training, validation and final testing.')}</h2>
-      <p id="d-seed-format" class="sub">A seed is a repeatable starting value. For example, learner seed 11 starts one learner. Use distinct whole numbers of 0 or more separated by commas. Training, validation and held-out traffic must use different numbers. Each variant shares the same seeds in the same order.</p>
-      <div class="d-pair">
-        ${field('training.policy_seeds','Learner seeds',true,'Enter one seed per independently trained learner. Use more than one to see how sensitive training is to the starting choices.')}
-        ${field('training.traffic_seeds','Training traffic',true,'Arrival schedules the learner trains on, in order. The list starts over if you run more episodes than you have seeds.')}
-        ${field('validation.traffic_seeds','Validation traffic',true,'Separate arrival schedules for checking saved checkpoints as training progresses.')}
-        ${field('evaluation.traffic_seeds','Held-out traffic',true,'Fresh arrival schedules for comparing the finished learner and reference controllers. Keep them out of training and validation.')}
+      <div class="d-block box"><h2>Training</h2><div class="d-pair d-study-fields">
+        ${field('training.episodes','Episodes per learner',training.episodes,'The learner can finish slightly later to complete its current update group.')}
       </div></div>
+      ${seedFields(d,field)}
+      <section class="d-block box" aria-labelledby="d-cadence-title"><h2 id="d-cadence-title">Saves and validation</h2>
+        <p class="sub">Saves keep models for recovery. Final validation, held-out evaluation and the report run for every history option.</p>
+        <div class="d-pair d-study-fields">
+          ${field('training.checkpoint_every_episodes','Save every (episodes)',training.checkpoint_every_episodes,'The current update group finishes before saving.')}
+          <div><label for="historyMode">Validation history</label>
+            <p class="d-field-hint" id="historyHelp">${history?.mode==='final'?'Skip intermediate scoring.':history?.mode==='periodic'?'Score the first save at or after each interval, plus the last model.':'Score each saved model on validation traffic.'}</p>
+            <select id="historyMode" data-field="validation.history.mode" aria-describedby="historyHelp">${options(historyNames,history?.mode??'all')}</select>
+          </div>
+          ${history?.mode==='periodic'?field('validation.history.every_episodes','Validate every (episodes), plus the last',history.every_episodes,'Use a whole-number multiple of Save every.') : ''}
+        </div>
+        ${!history?'<p class="sub">This study uses its original every-save schedule.</p>':''}
+        <div id="d-validation-preview"></div>
+      </section>
       ${evaluationFields(api)}
-      <div class="d-block box"><h2>Budget & recording</h2>
-      <div class="d-pair">
-        ${field('training.episodes','Episodes per learner',false,'How many episodes each learner should train on. Training can finish slightly later to complete the current group of decisions.')}
-        ${field('training.checkpoint_every_episodes','Save every (episodes)',false,'How often to save the learner. Each save waits for the current group of training decisions to finish.')}
+      <div class="d-block box"><h2>Recording</h2>
+      <div class="d-pair d-study-fields">
         <div><label for="profile">Recording detail</label> ${help('Off skips decision recordings. Minimal saves actions and signals. Research adds measurements for the Inspector. Diagnostic saves more detail and takes more space.')}
           <select data-field="training.recording.profile" id="profile">${['off','minimal','research','diagnostic'].map(v=>'<option '+((rec?(rec.profile??'research'):'off')===v?'selected':'')+'>'+v+'</option>').join('')}</select></div>
-        ${rec?field('training.recording.every_episodes','Record every (episodes)',false,'Use 1 to record every episode, or 5 to record every fifth episode. Inspector needs the research profile and native observations.')+field('training.recording.byte_limit','Recording cap per learner (bytes)',false,'An optional cap for decision recordings. Training stops if a recording would exceed it. Enter at least 65,536 bytes or leave blank for free-space protection only.',65536):''}
+        ${rec?field('training.recording.every_episodes','Record every (episodes)',rec.every_episodes??1,'Use 1 to record every episode, or 5 to record every fifth episode. Inspector needs the research profile and native observations.')+field('training.recording.byte_limit','Recording cap per learner (bytes)',rec.byte_limit,'Training stops before a recording exceeds this cap. Enter at least 65,536 bytes or leave blank for free-space protection only.',65536):''}
       </div></div>
       <div class="d-block box"><h2>Local execution</h2>
-      <div class="d-pair">${field('workers','Worker limit',false,'Maximum number of learners to run at once on this computer. Each variant finishes before the next starts. Start with 1 if memory is tight.')}
+      <div class="d-pair d-study-fields">${field('workers','Worker limit',d.workers,'Maximum number of learners to run at once on this computer. Each variant finishes before the next starts. Start with 1 if memory is tight.')}
       <div><b>Deployment target</b><div class="d-static">Local CPU</div></div></div>
       <div class="d-actions d-pad"><button class="primary" id="studyNext">Review study →</button><span class="sub">Check the plan before launch. Proposals are optional.</span></div></div>`;
     container.querySelector('#studyNext').onclick=api.requestReview;
+    const rerender=selector=>{
+      const advanced=container.querySelector('#seedAdvanced').open;
+      fields(container,api);
+      container.querySelector('#seedAdvanced').open=advanced;
+      container.querySelector(selector)?.focus({preventScroll:true});
+    };
+    bindSeeds(container,api,rerender);
+    const checked=api.checked();
+    updateSeeds(container.querySelector('#d-seed-preview'),d,checked);
+    if(checked)refreshValidationPreview(container.querySelector('#d-validation-preview'),checked,api.validationPage);
+    container.querySelector('#historyMode').onchange=event=>{
+      const mode=event.target.value;
+      api.change('validation.history',mode==='periodic'?{mode,every_episodes:training.checkpoint_every_episodes}:{mode});
+      rerender('#historyMode');
+    };
     container.querySelector('#factor').onchange=e=>{
       api.change('comparison',{path:e.target.value,values:[]});
-      fields(container,api);
-      container.querySelector('#factor').focus({preventScroll:true});
+      rerender('#factor');
     };
     const profile=container.querySelector('#profile');
     profile.onchange=()=>{
@@ -172,8 +449,7 @@ window.Planner=(()=>{
       if(previous)api.keepRecording(previous);
       api.change('training.recording',profile.value==='off'?undefined:{every_episodes:1,
         ...(previous||api.getRecording()),profile:profile.value});
-      fields(container,api);
-      container.querySelector('#profile').focus({preventScroll:true});
+      rerender('#profile');
     };
     container.querySelectorAll('.d-options input').forEach(input=>input.onchange=()=>{
       api.change('comparison.values',[...container.querySelectorAll('.d-options input:checked')].map(el=>el.value));
@@ -186,10 +462,7 @@ window.Planner=(()=>{
         input.value.trim()===''?[]:input.value.split(',').map(s=>/^\s*-?\d+\s*$/.test(s)?Number(s):s.trim());
       api.change(key,v);
     });
-    bindEvaluation(container,api,selector=>{
-      fields(container,api);
-      container.querySelector(selector).focus({preventScroll:true});
-    });
+    bindEvaluation(container,api,rerender);
   }
   function matrix(d,variants,summary,result={}){
     const timing=variants.length>1&&d.comparison.path==='environment.decision_s';
@@ -225,12 +498,15 @@ window.Planner=(()=>{
   }
   function workload(s){
     if(!s)return '<p class="sub d-pad">Workload pending valid settings.</p>';
-    const parts=[['Training',s.seconds],['Checkpoint validation',s.validationSeconds],['Final validation',s.finalValidationSeconds],['Held-out learners',s.evaluationSeconds],['Held-out references',s.referenceSeconds]];
+    const parts=[['Training',s.seconds],['Additional checkpoint scoring',s.validationSeconds],['Final validation',s.finalValidationSeconds],['Held-out learners',s.evaluationSeconds],['Held-out references',s.referenceSeconds]];
     const total=parts.every(([,n])=>Number.isFinite(n))?parts.reduce((a,p)=>a+p[1],0):null;
     return `<div class="d-totals">${cell(num(s.runs),s.runs===1?'Learner run':'Learner runs')}${cell(num(s.episodes),s.sharedExposure?'Completed episodes forecast':'Requested training episodes')}</div>
     <div class="d-large">${num(s.seconds)} s</div><small>Simulated training time</small>
     ${total?`<div class="d-stack" aria-hidden="true">${parts.map(([,v])=>'<i style="width:'+100*v/total+'%"></i>').join('')}</div>`:''}
     ${parts.map(([n,v],i)=>'<div class="d-line"><span><i class="dot d-color-'+i+'"></i>'+n+'</span><b>'+num(v)+' s</b></div>').join('')}
+    ${line('Saved models',num(s.savedModels))}
+    ${line('Scheduled validation scores',num(s.scheduledValidationEpisodes))}
+    ${line('Final scores reused',num(s.reusedValidationEpisodes))}
     ${line('Total simulated',num(total)+' s')}
     <div class="foot">${line('Recording',recording(s))}${line('Total disk / wall time','Unknown')}</div>
     <p class="sub d-pad">Launch checks free space on output and temporary volumes. Recording limits exclude other outputs.</p>`;
@@ -355,6 +631,113 @@ window.Planner=(()=>{
     }).join('');
   }
 
+  function checkpointEpisodes(validation,index){
+    const sample=validation.selected_checkpoint_episodes;
+    if(!Array.isArray(sample))return '<p class="sub">Actual validation episodes are unavailable for this controller.</p>';
+    const omitted=validation.omitted_selected_checkpoints_per_learner;
+    const shown=sample.map(num);
+    if(omitted)shown.splice(-1,0,'…');
+    return `<p class="sub">Validation episodes · ${esc(shown.join(', '))} (includes final)</p>
+      ${omitted?`<details class="d-checkpoint-list" id="validation-episodes-${index}" data-validation-pages="${index}">
+        <summary>Show all ${num(validation.selected_checkpoints_per_learner)} validation episodes</summary>
+        <p class="sub" role="status"></p><p class="d-checkpoint-episodes"></p><div class="d-actions">
+        <button type="button" data-page-offset="previous" aria-disabled="true">Previous</button>
+        <button type="button" data-page-offset="next" aria-disabled="true">Next</button></div></details>`:''}`;
+  }
+
+  function bindValidationPages(container,variants,read){
+    for(const disclosure of container.querySelectorAll('[data-validation-pages]')){
+      disclosure.validationConfig=variants[Number(disclosure.dataset.validationPages)].config;
+      const status=disclosure.querySelector('[role="status"]');
+      const episodes=disclosure.querySelector('.d-checkpoint-episodes');
+      const previous=disclosure.querySelector('[data-page-offset="previous"]');
+      const next=disclosure.querySelector('[data-page-offset="next"]');
+      let page,pending=false;
+      async function load(offset){
+        if(pending)return;
+        pending=true;
+        status.textContent='Loading validation episodes…';
+        previous.setAttribute('aria-disabled','true');
+        next.setAttribute('aria-disabled','true');
+        try{
+          page=await read(disclosure.validationConfig,offset);
+          if(!disclosure.isConnected)return;
+          const end=page.offset+page.episodes.length;
+          status.textContent='Episodes '+num(page.offset+1)+'–'+num(end)+' of '+num(page.total);
+          episodes.textContent=page.episodes.map(num).join(', ');
+        }catch(error){
+          if(disclosure.isConnected)status.textContent=error.message+(page?' Try again.':' Close and reopen to retry.');
+        }finally{
+          pending=false;
+          if(disclosure.isConnected){
+            previous.setAttribute('aria-disabled',String(!page||page.offset===0));
+            next.setAttribute('aria-disabled',String(!page||page.offset+page.episodes.length>=page.total));
+          }
+        }
+      }
+      previous.onclick=()=>{if(previous.getAttribute('aria-disabled')==='false')load(Math.max(0,page.offset-100))};
+      next.onclick=()=>{if(next.getAttribute('aria-disabled')==='false')load(page.offset+page.episodes.length)};
+      disclosure.ontoggle=()=>{if(disclosure.open&&!page)load(0)};
+      if(disclosure.open)load(0);
+    }
+  }
+
+  function validationPreview(result){
+    if(result.errors.length)return '';
+    if(!result.exposure)return '<p class="sub d-pad">The shared checkpoint schedule is unavailable.</p>';
+    return `<div class="d-cadence-preview"><h3>Planned validation history</h3>${result.exposure.map((item,index)=>{
+      const {checkpoints,validation}=item;
+      const heading=result.exposure.length>1?`<h4>${esc(result.variants[index].label)}</h4>`:'';
+      const mode=validation.history_mode;
+      const history=(historyNames[mode]??'Validation')+(mode==='periodic'?' · every '+num(validation.history_every_episodes)+' episodes plus final':'');
+      return `<div>${heading}<p><b>${esc(history)}</b> · ${countLabel(checkpoints.count_per_learner,'save')} · ${countLabel(validation.selected_checkpoints_per_learner,'scored checkpoint')} per learner</p>
+        ${checkpointEpisodes(validation,index)}</div>`;
+    }).join('')}</div>`;
+  }
+
+  const renderedSchedules=new WeakMap();
+  function refreshValidationPreview(host,result,read){
+    const markup=validationPreview(result);
+    if(renderedSchedules.get(host)===markup){
+      for(const item of host.querySelectorAll('[data-validation-pages]')){
+        item.validationConfig=result.variants[Number(item.dataset.validationPages)].config;
+      }
+      return;
+    }
+    renderedSchedules.set(host,markup);
+    const opened=new Set([...host.querySelectorAll('details[open]')].map(el=>el.id));
+    const focused=host.contains(document.activeElement)?document.activeElement.closest('details')?.id:null;
+    host.innerHTML=markup;
+    for(const item of host.querySelectorAll('details'))item.open=opened.has(item.id);
+    bindValidationPages(host,result.variants,read);
+    if(focused)(document.getElementById(focused)?.querySelector('summary')??document.getElementById('historyMode'))?.focus({preventScroll:true});
+  }
+
+  function validationWork(result){
+    const exposure=result.exposure;
+    if(!exposure?.length)return '';
+    const rows=exposure.map(({training,checkpoints,validation})=>{
+      const learners=training.learners;
+      const times=n=>Number.isFinite(n)?n*learners:null;
+      return [times(checkpoints.count_per_learner),validation.retained_checkpoints.episodes,
+        validation.reused_final?.episodes,validation.additional_simulations?.episodes,validation.total_with_retained_checkpoints.simulated_s];
+    });
+    const totals=rows[0].map((_,i)=>rows.every(row=>Number.isFinite(row[i]))?rows.reduce((sum,row)=>sum+row[i],0):null);
+    const labels=['Variant','Saved models','Scheduled scores','Final scores reused','Additional simulations','Simulated validation (s)'];
+    const cell=(amount,i)=>`<td data-label="${labels[i+1]}">${num(amount)}</td>`;
+    return `<section class="box d-block" aria-labelledby="d-validation-work-title"><h2 id="d-validation-work-title">Saves and validation workload</h2>
+      <p class="sub">Each selected model is scored on every validation draw. The final score is reused in the history. Simulated validation time includes the final draws and additional checkpoint simulations.</p>
+      <div class="scroll d-pad" tabindex="0" role="region" aria-label="Validation workload by variant"><table class="results d-table d-wide">
+        <thead><tr>${labels.map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>
+        ${rows.map((row,i)=>`<tr><td data-label="Variant">${esc(result.variants[i].label)}</td>${row.map(cell).join('')}</tr>`).join('')}
+        ${rows.length>1?`<tr><td data-label="Variant">Total</td>${totals.map(cell).join('')}</tr>`:''}
+      </tbody></table></div>
+      ${validationPreview(result)}
+      <div class="d-actions d-pad"><button type="button" data-edit="training.checkpoint_every_episodes">Edit save interval</button>
+        <button type="button" data-edit="validation.history.mode">Edit validation history</button></div>
+    </section>`;
+  }
+
   function exposureSummary(result){
     const {exposure,variants}=result;
     if(!Array.isArray(exposure)||!exposure.length)return '';
@@ -372,7 +755,7 @@ window.Planner=(()=>{
           ['Extra decisions to finish training',nullable(training.overshoot_decisions_per_learner)],
           ['Checkpoint count per learner',nullable(checkpoints.count_per_learner)],
           ['Final save · episodes + partial decisions',end?num(end.completed_episodes)+' + '+num(end.partial_episode_decisions):'Unavailable'],
-          ['Validation · checkpoint / final',nullable(validation.retained_checkpoints.episodes)+' / '+nullable(validation.final.episodes)],
+          ['Validation simulations · additional / final',nullable(validation.additional_simulations?.episodes)+' / '+nullable(validation.final.episodes)],
           ['Held-out · learners / references',nullable(evaluation.learned.episodes)+' / '+nullable(evaluation.total.episodes-evaluation.learned.episodes)],
           ['Reward units',reward.decision_reward_units?.replaceAll('_',' ')||'Unavailable'],
           ['Effective inputs',result.observationControls?.[i]?.profile?'Custom raw profile':inputName(variants[i]?.config.algorithm.inputs||'raw')],
@@ -387,7 +770,7 @@ window.Planner=(()=>{
       }).join('')+'</section>';
   }
   function recap(d,config){
-    const {environment:env,algorithm:algo,training,evaluation}=config;
+    const {environment:env,algorithm:algo,training,validation,evaluation}=config;
     const demand=typeof env.demand==='object'?'Custom demand':env.demand??'balanced';
     const reward=env.reward_combination?'Weighted reward':displayReward(env,env.reward??'queue_sum');
     const count=(n,label)=>num(n)+' '+label+(n===1?'':'s');
@@ -399,7 +782,7 @@ window.Planner=(()=>{
       ${row('Controller',algo.name.toUpperCase()+' · '+(env.observation_profile?'Custom inputs':inputName(algo.inputs??'raw')),'algorithm.name')}
       ${row('Reward',reward,env.interval_reward?'environment.interval_reward.objective':'environment.reward')}
       ${row('Alternatives',d.comparison.values.length?factors[d.comparison.path]+' · '+d.comparison.values.join(', '):'Baseline only','comparison.path')}
-      ${row('Replication',count(training.policy_seeds.length,'learner seed')+' · '+count(evaluation.traffic_seeds.length,'held-out traffic seed'),'training.policy_seeds')}
+      ${row('Learners and traffic',count(training.policy_seeds.length,'learner')+' · '+count(validation.traffic_seeds.length,'validation draw')+' · '+count(evaluation.traffic_seeds.length,'held-out draw'),'seedPolicy.mode')}
       ${row('Training',count(training.episodes,'episode')+' requested per learner · save every '+num(training.checkpoint_every_episodes),'training.episodes')}
       ${row('Recording',training.recording?(training.recording.profile??'research')+' · '+((training.recording.every_episodes??1)===1?'every episode':'every '+num(training.recording.every_episodes)+' episodes'):'Off','training.recording.profile')}
     </dl>`;
@@ -413,6 +796,7 @@ window.Planner=(()=>{
       ${s?recap(d,variants[0].config):''}
       ${matrix(d,variants,s,result)}
       </div>
+      ${validationWork(result)}
       ${exposureSummary(result)}
       ${s?`<section class="box d-block"><h2>Execution capacity</h2><div class="d-pair">
         ${line('Requested learner worker ceiling',num(d.workers))}
@@ -422,10 +806,10 @@ window.Planner=(()=>{
       <div class="box d-block"><h2>${source.template?'Demonstration settings':'Source run'} → baseline</h2>
       <p class="sub">${source.template?'The demonstration is the local starting point for comparison.':'The selected run provides the original settings.'} The baseline is your draft before alternatives are applied.</p>${changes(Study.diff(source.config,d.config))}</div>
       ${s?`<div class="box d-block"><h2>Planned learner runs ${help('One entry per variant and learner. A scheduler may group several learners in one job. The monitor shows actual execution state.')}</h2>
-      <div class="scroll"><table class="results d-table d-wide"><thead><tr><th>Variant</th><th>Learner seed</th><th>Episodes</th><th>Decisions</th><th>Training (s)</th><th>State</th></tr></thead><tbody>
+      <div class="scroll" tabindex="0" role="region" aria-label="Planned learner runs"><table class="results d-table d-wide"><thead><tr><th>Variant</th><th>Learner seed</th><th>Episodes</th><th>Decisions</th><th>Training (s)</th><th>State</th></tr></thead><tbody>
       ${s.jobs.map(j=>`<tr><td>${esc(j.variant)}</td><td>${num(j.seed)}</td><td>${num(j.episodes)}</td><td>${num(j.decisions)}</td><td>${num(j.seconds)}</td><td>Planned</td></tr>`).join('')}</tbody></table></div>
       <details class="d-pad"><summary>How the estimate is calculated</summary>
-      <p>${num(s.episodes)} ${s.sharedExposure?'completed training episodes, plus any partial final rollout':'requested training episodes'}, ${num(s.validationEpisodes)} checkpoint validation draws and ${num(s.finalValidationEpisodes)} final validation draws. Held-out evaluation covers ${num(s.evaluationEpisodes)} learner and ${num(s.referenceEpisodes)} reference runs.</p></details></div>
+      <p>${num(s.episodes)} ${s.sharedExposure?'completed training episodes, plus any partial final rollout':'requested training episodes'}, ${num(s.validationEpisodes)} additional checkpoint simulations and ${num(s.finalValidationEpisodes)} final validation draws. Held-out evaluation covers ${num(s.evaluationEpisodes)} learner and ${num(s.referenceEpisodes)} reference runs.</p></details></div>
       <details class="box d-block"><summary>Resolved package configurations</summary><pre>${esc(JSON.stringify(variants,null,2))}</pre></details>`:''}
       ${window.Portable?portablePanel(d,result):''}`;
   }
@@ -445,16 +829,22 @@ window.Planner=(()=>{
     'Held-out traffic '+c.evaluation.traffic_seeds.join(', '),
     '', source.template?'Demonstration settings to baseline':'Source to baseline', ...Study.diff(source.config,d.config).map(c=>c.path+'  '+value(c.before)+' → '+value(c.after)),
     '', 'Workload',num(s.runs)+' learner runs · '+num(s.episodes)+' training episodes · '+num(s.seconds)+' simulated training seconds',
-    num(s.validationSeconds)+' checkpoint validation seconds · '+num(s.finalValidationSeconds)+' final validation seconds',
+    num(s.validationSeconds)+' additional checkpoint simulation seconds · '+num(s.finalValidationSeconds)+' final validation seconds',
+    num(s.savedModels)+' saved models · '+num(s.scheduledValidationEpisodes)+' scheduled validation scores · '+num(s.reusedValidationEpisodes)+' final scores reused',
     num(s.evaluationSeconds)+' held-out learner seconds · '+num(s.referenceSeconds)+' held-out reference seconds',
     num(total)+' simulated seconds in all phases · '+num(s.decisions)+' effective training decisions',
     'Recording allowance: '+recording(s)+'. Total disk and wall time unknown.',
     s.sharedExposure?'Exposure assumes fresh uninterrupted training and includes any full rollout across the target boundary.':
       'Shared exposure preview unavailable. These counts show requested training and nominal checkpoint boundaries.',
-    '', 'Variants',...r.variants.map((v,i)=>v.label+' · '+d.comparison.path+' = '+value(at(v.config,d.comparison.path))+' · '+s.rows[i].steps+' decisions per episode'),
+    '', 'Variants',...r.variants.flatMap((v,i)=>{
+      const validation=r.exposure?.[i]?.validation;
+      return [v.label+' · '+d.comparison.path+' = '+value(at(v.config,d.comparison.path))+' · '+s.rows[i].steps+' decisions per episode',
+        ...(validation?['Validation episodes · '+(validation.selected_checkpoint_episodes?.join(', ')||'Unavailable')+
+          (validation.omitted_selected_checkpoints_per_learner?' (sample)':'')]:[])];
+    }),
     ...(r.variants.length>1&&d.comparison.path==='environment.decision_s'?['Changing frequency changes decision exposure. Review rollouts, batch size and discounting.']:[]),
     '', 'Planned learner runs',...s.jobs.map(j=>j.variant+' · learner '+j.seed+' · '+j.episodes+' episodes · '+j.seconds+' s'),
     '',...r.warnings.map(w=>'Note · '+w.message)].join('\n');
   }
-  return {fields,matrix,status,workload,changes,review,reviewedControls,evaluationPreview,evaluationProtocol,referenceName,report,num,definitionImport};
+  return {fields,matrix,status,workload,changes,review,reviewedControls,evaluationPreview,evaluationProtocol,refreshValidationPreview,bindValidationPages,updateSeeds,seedNames,referenceName,report,num,definitionImport};
 })();

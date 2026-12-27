@@ -273,9 +273,9 @@ for (const width of [1280,390]) test('Saved study through corrected review, inte
   await expect(page.locator('#d-saved')).toContainText('Saved locally');
   await expect(page.locator('#d-saved')).toContainText('Rev '+entry.draft.revision);
   await page.getByRole('navigation',{name:'Designer sections'}).getByRole('button',{name:/Study/}).click();
-  const validation = field(page,'validation.traffic_seeds');
-  await validation.fill('101');
-  const problem = page.locator('#d-validation').getByRole('button',{name:/101.*training/i});
+  const validation = field(page,'seedPolicy.validation');
+  await validation.fill('0');
+  const problem = page.locator('#d-validation').getByRole('button',{name:/positive|whole number|at least 1|1 or more/i});
   await expect(problem).toBeVisible();
   await frame(page,'correction');
   const hint = page.locator('button.helpBtn:visible').first();
@@ -285,7 +285,7 @@ for (const width of [1280,390]) test('Saved study through corrected review, inte
   await expect(hint).toHaveAttribute('aria-pressed','false');
   await problem.press('Enter');
   await expect(validation).toBeFocused();
-  await validation.fill('23');
+  await validation.fill('1');
   await expect(problem).toHaveCount(0);
   await page.getByRole('button',{name:/Review study/}).press('Enter');
   const run = page.locator('#runLocal');

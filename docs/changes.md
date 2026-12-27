@@ -1,5 +1,28 @@
 # Changes and migration
 
+## JunctionRL 0.6.3
+
+JunctionRL 0.6.3 improves experiment setup reliability, separates checkpoint saving from validation scoring, adds local retrospective checkpoint scoring, and extends unrecorded field-scoped sampling while preserving legacy plans and scientific contracts.
+
+### Automatic seed management
+
+- **Managed seed schedules.** New generated studies resolve deterministic, matched training prefixes across variants with separate learner, validation, and held-out counts through `experiments.seeds.resolve_seeds` and optional `seedPolicy` (`automatic`, `repeat`, or `explicit`). Fixed-window benchmarks such as `tempe_i744` keep their pinned windows, and existing explicit configs and saved studies remain unchanged.
+
+### Independent validation schedules and retrospective scoring
+
+- **Sparse validation history.** Optional `validation.history` (`final`, `periodic` with `every_episodes`, or `all`) separates checkpoint retention from validation scoring using actual completed episode positions and reuses verified final-checkpoint scores. New `demo` presets default to `mode: final`, while omitting `validation.history` keeps legacy all-checkpoint validation unchanged.
+- **Local retrospective scoring.** `junctionrl score-checkpoints` previews by default and requires explicit `--approve REQUEST_ID --trust-models` to score additional retained checkpoints locally into `supplemental/<requestId>/scores.json` without modifying original reports or scheduled history. `junctionrl score-progress` reports scheduled and supplemental pair progress.
+- **Actionable exposure warnings and live progress.** `exposure(config)` reports scheduled validation counts, final-score reuse, and actionable warnings for short on-policy rollouts or heavy checkpoint/validation schedules. Live training progress adds `meanQueueVehicles` and `episodeReturn` from the latest completed episode.
+
+### Field-scoped unrecorded sampling and citations
+
+- **Field-scoped vehicle sampling.** Unrecorded internal training and evaluation now query only the SUMO vehicle getters required by known vehicle-level rewards and skip non-endpoint reads on fixed-hold junctions when only endpoint snapshots are needed, failing safe to full sampling on unknown fields while keeping public `MeasuredEnv` and all recorded profiles unchanged.
+- **Storefront badges and Zenodo Concept DOI.** Added Online Manual, SUMO 1.29.0, Platform, and Zenodo Concept DOI (`10.5281/zenodo.25671365`) badges to `README.md` alongside BibTeX and `CITATION.cff` DOI metadata.
+
+### Upgrading
+
+Finish or recover active jobs with the package version that started them, then install 0.6.3 in a fresh virtual environment. Legacy configurations, saved drafts, explicit seed schedules, recording caps, and cloud spending settings remain readable without migration.
+
 ## JunctionRL 0.6.2
 
 JunctionRL 0.6.2 is a housekeeping release. It consolidates duplicated test harnesses and maintenance checks while keeping runtime behaviour, scientific contracts, storage formats, and user workflows unchanged.

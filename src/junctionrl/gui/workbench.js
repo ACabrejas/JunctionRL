@@ -741,10 +741,10 @@ window.Workbench=(()=>{
       <p>What changes if a signal controller can request a stage every six seconds instead of nine?</p>
       <ol class="wb-walk">
         <li><b>Choose a starting point</b><p>Open the demo and name the draft. In Scenario, keep the 108-second episode. The clock shows 12 scheduled requests.</p></li>
-        <li><b>Change one setting</b><p>In Study, enter 6 as an alternative decision interval. Expect 18 requests per episode. Keep the same traffic and learner seeds so both variants see matched demand.</p></li>
+        <li><b>Change one setting</b><p>In Study, enter 6 as an alternative decision interval. Expect 18 requests per episode. Keep Vary traffic. Both variants use the same arrival schedules. The demo checks only the final model on separate validation traffic.</p></li>
         <li><b>Save and review</b><p>Save draft lets you resume in Studies. Review study shows both variants, timing and storage. You can finish this lesson without launching a job.</p></li>
-        <li><b>Follow an approved run</b><p>Local training requires the experiment dependencies. After you confirm, open Execution. Saved checkpoints show what can be recovered.</p></li>
-        <li><b>Check the outcome</b><p>Open results and compare completed trips before interpreting delay. Use Inspector to trace a signal. Cite a recorded interval in Notebook to support a claim.</p></li>
+        <li><b>Follow an approved run</b><p>Local training requires the experiment dependencies. After you confirm, open Execution. Saved checkpoints show what can be recovered. Use Reconnect after a lost reply. If scoring stopped, review the remaining draws before retrying.</p></li>
+        <li><b>Check the outcome</b><p>Compare completed trips before interpreting delay. In Overview, Score saved checkpoints can check trusted earlier models separately. Use Inspector to trace a signal. Cite a recorded interval in Notebook to support a claim.</p></li>
       </ol><div class="flex"><button id="walk-demo" class="primary">Start with demo</button><a class="action" target="_blank" rel="noopener" href="/guide">Read operator guide ↗</a></div>`;
     $('#dismiss').onclick=()=>dialog.close();
     $('#walk-demo').onclick=()=>{dialog.close();view.querySelector('[data-new-study="demo"]').click()};

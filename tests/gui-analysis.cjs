@@ -500,6 +500,112 @@ async function downloadText(page,selector){
   return require('node:fs/promises').readFile(await download.path(),'utf8');
 }
 
+test('Supplemental scoring requires exact approval and reconnects to the same saved selection',async t=>{
+  const page=await session(t);
+  const source='a'.repeat(64), requestId='c'.repeat(64);
+  const config={environment:{kind:'junction',scenario:'protected_cross',demand:'arterial',duration_s:108,decision_s:9,reward:'queue_sum'},
+    algorithm:{name:'ppo'},training:{policy_seeds:[11],traffic_seeds:[101],episodes:23},
+    validation:{traffic_seeds:[23],history:{mode:'final'}},evaluation:{traffic_seeds:[24]}};
+  const common={scheduled:50,inserted:49,arrived:11,mean_queue_vehicles:1,routes_sha256:'a'.repeat(64)};
+  const learner={seed:11,algorithm:'ppo',checkpoint:'after-23',episodes:23,decisions:276};
+  const run={index:0,name:'Saved run',source,config,learner,learnerCount:1,errors:[],decisions:[],
+    training:Array.from({length:23},(_,i)=>({...common,episode:i+1,traffic_seed:101,vehicle_time_loss_s:110+i})),
+    validation:[{...common,episode:23,traffic_seed:23,checkpoint:learner.checkpoint,vehicle_time_loss_s:120}],
+    final:[],recording:{available:false},availableEpisodes:[]};
+  const endpoints={'/runs':[run.name],'/starter':{template:true,name:'Starter',source:'s'.repeat(64)},
+    '/capabilities':{scenarios:{}},'/presets':{},'/studies':[],'/batch-capabilities':{enabled:false},
+    '/catalog/0':run,'/series/0':run,'/data/0':run,['/drafts/'+source]:{items:[],skipped:0}};
+  const calls=[];
+  let state='idle',offline=false;
+  const range={policy_seed:11,start:10,end:23,stride:2};
+  const pairs=[10,20].map(completed_episodes=>({completed_episodes,policy_seed:11,traffic_seed:23,
+    checkpoint:'after-'+completed_episodes,metrics:{...common,vehicle_time_loss_s:completed_episodes+125}}));
+  const summary=(selection,done)=>{
+    const selectedEpisodes=selection.latest?[23]:selection.episodes||[10,20];
+    const complete=done?selectedEpisodes.length:state==='idle'?0:1;
+    return {requestId:selection.latest?'b'.repeat(64):requestId,policySeed:11,availableEpisodes:[5,10,15,20,23],
+      selectedEpisodes,trafficSeeds:[23],total:selectedEpisodes.length,completed:complete,
+      remaining:selectedEpisodes.length-complete,trustRequired:true,ready:true};
+  };
+  await page.route('https://fixture.local/**',async route=>{
+    const {pathname}=new URL(route.request().url());
+    if(pathname==='/')return route.fulfill({path:path.join(gui,'workbench.html')});
+    if(/^\/[a-z]+\.(css|js|svg)$/.test(pathname))return route.fulfill({path:path.join(gui,pathname.slice(1))});
+    if(Object.hasOwn(endpoints,pathname))return route.fulfill({json:endpoints[pathname]});
+    if(!pathname.startsWith('/scores/'))return route.fallback();
+    const body=route.request().postDataJSON();
+    calls.push({pathname,body});
+    if(pathname==='/scores/preview')return route.fulfill({json:summary(body.selection,false)});
+    if(pathname==='/scores/run'){
+      if(state==='idle'){state='running';return route.abort('failed')}
+      state='completed';
+    }
+    if(offline)return route.fulfill({status:503,json:{error:'Fixture disconnected'}});
+    return route.fulfill({json:{...summary(body.selection,state==='completed'),state,checkpointEpisode:20,trafficSeed:23,
+      updatedAt:'2026-12-26T09:00:00Z',...(state==='interrupted'?{message:'Fixture interruption at episode 20.'}:{}),
+      ...(state==='completed'?{pairs}:{})}});
+  });
+  await page.goto('https://fixture.local/?run='+source.slice(0,16)+'#overview');
+  await page.waitForSelector('#showCheckpointScoring');
+  assert.match(await page.locator('#validationHead').locator('..').innerText(),/Final only was scheduled/);
+  await page.press('#showCheckpointScoring','Enter');
+  await page.waitForSelector('#scoreHeading:focus');
+  await page.press('#scorePreview','Enter');
+  await page.waitForSelector('#scoreTrust:visible');
+  assert.ok(await page.isDisabled('#scoreRun'));
+  await page.check('#scoreTrust');
+  assert.ok(await page.isEnabled('#scoreRun'));
+  await page.selectOption('#scoreMode','list');
+  assert.ok(await page.isHidden('#scoreRun'));
+  await page.fill('#scoreEpisodes','10, 10');
+  await page.press('#scorePreview','Enter');
+  await page.waitForSelector('#scoreEpisodes[aria-invalid=true]:focus');
+  assert.equal(calls.length,1);
+  await page.selectOption('#scoreMode','range');
+  await page.fill('#scoreFirst','10');
+  await page.fill('#scoreLast','23');
+  await page.fill('#scoreStride','2');
+  await page.press('#scorePreview','Enter');
+  await page.waitForSelector('#scoreReviewHeading:focus');
+  assert.match(await page.innerText('.score-review-detail'),/2 of 5 saved checkpoints selected/);
+  assert.match(await page.innerText('.score-review-detail'),/Selected episodes · 10, 20/);
+  assert.match(await page.innerText('.score-review-detail'),/Original validation traffic seeds · 23/);
+  assert.ok(await page.isDisabled('#scoreRun'));
+  await inspect(page,'phone-scoring-review',320);
+  await page.check('#scoreTrust');
+  await page.press('#scoreRun','Enter');
+  await page.waitForFunction(()=>document.querySelector('.score-progress').textContent.includes('1 of 2 draws complete'));
+  const firstRun=calls.find(call=>call.pathname==='/scores/run');
+  assert.deepEqual(firstRun.body,{index:0,source,selection:range,approve:requestId,trust:true});
+  assert.deepEqual(calls.find(call=>call.pathname==='/scores/status').body,{index:0,source,selection:range,requestId});
+  offline=true;
+  await page.waitForSelector('#scoreReconnect:visible');
+  assert.match(await page.innerText('.score-progress'),/Last known progress.*1 of 2/);
+  offline=false;state='interrupted';
+  await page.press('#scoreReconnect','Enter');
+  await page.waitForSelector('#scoreRetry:visible');
+  assert.match(await page.innerText('.score-progress-message'),/Fixture interruption at episode 20/);
+  assert.equal(calls.filter(call=>call.pathname==='/scores/run').length,1);
+  await page.reload();
+  await page.waitForSelector('#scoreRetry:visible');
+  await page.press('#scoreRetry','Enter');
+  await page.waitForSelector('#scoreTrust:visible');
+  assert.match(await page.innerText('.score-review-detail'),/1 of 2 draws verified · 1 remaining/);
+  assert.ok(await page.isDisabled('#scoreRun'));
+  await page.check('#scoreTrust');
+  await page.press('#scoreRun','Enter');
+  await page.waitForSelector('.score-output .cr-plot svg');
+  await page.press('.score-curves .cr-plot','End');
+  await page.press('.score-curves .cr-plot','Enter');
+  assert.match(await page.innerText('.score-curves .cr-pinned'),/Supplemental score after episode 20/);
+  assert.match(await page.innerText('.pick[aria-pressed=true]'),/Episode 23/);
+  assert.equal(await page.locator('.pick').count(),1);
+  assert.deepEqual(calls.filter(call=>call.pathname==='/scores/run').map(call=>call.body),[firstRun.body,firstRun.body]);
+  const exported=JSON.parse(await downloadText(page,'#scoreExport'));
+  assert.deepEqual({source:exported.source,requestId:exported.requestId,selection:exported.selection,pairs:exported.pairs},{source,requestId,selection:range,pairs});
+  await inspect(page,'phone-supplemental-scoring',320);
+});
+
 test('1500 episodes keep raw extremes, selection and gaps through smoothing and export',async t=>{
   const page=await harness(t);
   await page.setViewportSize({width:380,height:860});

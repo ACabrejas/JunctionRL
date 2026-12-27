@@ -51,7 +51,9 @@
   }
   async function define(draft,variants,packageVersion){
     study.checkDraft(draft);
-    checkSeeds(draft.config,variants);
+    // Managed drafts store anchors. Only approved resolved lists cross the exchange boundary.
+    const managed=['automatic','repeat'].includes(draft.seedPolicy?.mode);
+    checkSeeds(managed ? variants[0]?.config : draft.config,variants);
     requireValue(typeof packageVersion==='string'&&packageVersion.length,'Missing package version.');
     requireValue(variants.length===draft.comparison.values.length+1,'Variant count differs from the study.');
     const doc={format,version:1,execution:'planning-only',packageVersion,seedMode:'explicit',

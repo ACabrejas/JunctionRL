@@ -24,10 +24,11 @@ from .policies import MaskedRequests
 from .features import model_parameters
 from .local_storage import check_run_headroom
 from .progress import TrainingProgress
+from .scoring import finish_progress, scheduled_targets, score_pairs
 from .recording import TrainingDataset, TrainingRecorder
 from .storage import (
     SCHEMA_VERSION, latest_checkpoint, load_replay, lock_run, manifest, policy_directory, read_json,
-    retained_checkpoints, runtime, save_checkpoint, source_revision, validate_measurements, write_json,
+    runtime, save_checkpoint, source_revision, validate_measurements, verified_model_digest, write_json,
 )
 from .traffic import _environment as make_environment
 from .traffic import baseline_metrics, decision_bound, learned_metrics
@@ -111,6 +112,8 @@ class TrainingCheckpoints(BaseCallback):
         record = self.locals["infos"][0].get("completed_episode")
         if record is not None:
             self.records.append({**record, "decisions": self.num_timesteps})
+            if self.progress is not None:
+                self.progress.latest = record
             if self.training["tensorboard"]:
                 # Emit each terminal without clearing SB3's pending update scalars.
                 fields = {"completed_episodes": record["episode"], "episode_return": record["return"]}
@@ -210,6 +213,8 @@ def _train_policy(run, config, seed, run_runtime, *, stopped=None):
         if progress is not None:
             progress.finish(previous)
         return previous
+    if checkpoint is not None:
+        verified_model_digest(checkpoint)
     _require_tensorboard(training)
     environment = config["environment"]
     name = config["algorithm"]["name"]
@@ -295,20 +300,42 @@ def _finished_checkpoints(run, config):
     return checkpoints
 
 
+def _final_validation(names, seeds, rows, run_runtime):
+    metrics = {(str(row["policy_seed"]), row["traffic_seed"]): row["metrics"]
+               for row in rows if row["checkpoint"] == names[str(row["policy_seed"])]}
+    return dict(schema_version=SCHEMA_VERSION, phase="validation", checkpoints=names, runtime=run_runtime,
+                pairs=[dict(traffic_seed=traffic, policies={seed: metrics[seed, traffic] for seed in names},
+                            baselines={}) for traffic in seeds])
+
+
 def _measure(run, config, phase, run_runtime):
     checkpoints = _finished_checkpoints(run, config)
     checkpoint_names = {seed: checkpoint.name for seed, checkpoint in checkpoints.items()}
     output = run / f"{phase}.json"
-    if phase == "validation" and output.exists():
-        try:
-            cached = read_json(output)
-            if cached["checkpoints"] == checkpoint_names:
-                validate_measurements(config, phase, cached)
-                return
-        except (ValueError, KeyError, TypeError, AttributeError):
-            # A partial validation file is recoverable from the committed models.
-            pass
+    if phase == "validation":
+        targets = scheduled_targets(config, checkpoints, final_only=True)
+        rows = score_pairs(run, config, targets, run_runtime)
+        result = _final_validation(checkpoint_names, config["validation"]["traffic_seeds"], rows, run_runtime)
+        validate_measurements(config, phase, result)
+        if output.is_file():
+            try:
+                cached = read_json(output)
+                if cached == result:
+                    finish_progress(run)
+                    return
+                if cached["checkpoints"] == checkpoint_names:
+                    validate_measurements(config, phase, cached)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                pass  # Rebuild partial validation from the committed draws.
+            else:
+                if cached["checkpoints"] == checkpoint_names and cached["pairs"] != result["pairs"]:
+                    raise ValueError("Cached final validation differs. Review before using --refresh-final-validation.")
+        write_json(output, result)
+        finish_progress(run)
+        return
     algorithm = ALGORITHMS[config["algorithm"]["name"]]
+    for path in checkpoints.values():
+        verified_model_digest(path)
     models = {seed: algorithm.load(path / "model.zip", device=_device(config)) for seed, path in checkpoints.items()}
     environment = config["environment"]
     protocol = evaluation_protocol(config["evaluation"]) if phase == "evaluation" else {}
@@ -489,31 +516,16 @@ def validate_checkpoints(run, *, refresh_final_validation=False):
     with lock_run(run):
         config = _continuation_config(run)
         latest = _finished_checkpoints(run, config)
-        algorithm = ALGORITHMS[config["algorithm"]["name"]]
         seeds = config["validation"]["traffic_seeds"]
-        rows = []
-        for seed, final in latest.items():
-            for path, count, decisions in retained_checkpoints(final):
-                model = algorithm.load(path / "model.zip", device=_device(config))
-                for traffic in seeds:
-                    metrics = learned_metrics(config["environment"], traffic, model)
-                    rows.append(dict(policy_seed=int(seed), checkpoint=path.name,
-                                     completed_episodes=count, decisions=decisions,
-                                     traffic_seed=traffic, metrics=metrics))
+        targets = scheduled_targets(config, latest)
+        run_runtime = runtime()
+        rows = score_pairs(run, config, targets, run_runtime, refresh=refresh_final_validation)
         output = run / "checkpoint-validation.json"
         final_path = run / "validation.json"
         names = {seed: path.name for seed, path in latest.items()}
-        run_runtime = runtime()
         result = {"validation": str(output), "measurements": len(rows)}
         if refresh_final_validation:
-            final_metrics = {(str(row["policy_seed"]), row["traffic_seed"]): row["metrics"]
-                             for row in rows if row["checkpoint"] == names[str(row["policy_seed"])]}
-            final = dict(schema_version=SCHEMA_VERSION, phase="validation", checkpoints=names,
-                         runtime=run_runtime, pairs=[
-                             dict(traffic_seed=traffic, policies={seed: final_metrics[seed, traffic]
-                                                                 for seed in names}, baselines={})
-                             for traffic in seeds
-                         ])
+            final = _final_validation(names, seeds, rows, run_runtime)
             validate_final_scores(config, final, names, rows)
             history = run / "validation-history" / uuid4().hex
             previous = [path for path in (final_path, output) if path.is_file()]
@@ -531,7 +543,14 @@ def validate_checkpoints(run, *, refresh_final_validation=False):
             except (ValueError, KeyError, TypeError) as error:
                 raise ValueError("Cached final validation differs from current checkpoint scoring. "
                                  "Review the mismatch before using --refresh-final-validation.") from error
-        write_json(output, dict(phase="validation", checkpoints=names, runtime=run_runtime, pairs=rows))
+        document = dict(phase="validation", checkpoints=names, runtime=run_runtime, pairs=rows)
+        if "history" in config["validation"]:
+            selected = {key: [] for key in names}
+            for seed, path, *_ in targets:
+                selected[str(seed)].append(path.name)
+            document.update(history=config["validation"]["history"], selected_checkpoints=selected)
+        write_json(output, document)
+        finish_progress(run)
     return result
 
 

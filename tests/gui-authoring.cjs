@@ -98,6 +98,17 @@ async function choose(page,selector,file){
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator(selector).click()]);
   await chooser.setFiles(file);
 }
+async function setSeedList(page,group,values){
+  const advanced=page.locator('#seedAdvanced');
+  if(await advanced.getAttribute('open')===null)await advanced.locator('summary').click();
+  await page.locator('#seedAction').selectOption('paste');
+  await page.locator('#seedGroup').selectOption(group);
+  await page.locator('#seedPaste').fill(values.join(', '));
+  await page.locator('#previewSeeds').click();
+  await expect(page.locator('#applySeeds')).toBeEnabled();
+  await page.locator('#applySeeds').click();
+  await expect(page.locator('#seedEditStatus')).toContainText('Seed changes applied');
+}
 
 test('large five-leg study resolves with the requested PPO and seed settings',limit,async t=>{
   const {page,url,assertNoExecution}=await startWorkbench(t);
@@ -115,6 +126,8 @@ test('large five-leg study resolves with the requested PPO and seed settings',li
   await section(page,2).click();
   await field(page,'training.episodes').fill('1500');
   await field(page,'training.checkpoint_every_episodes').fill('5');
+  await field(page,'validation.history.mode').selectOption('periodic');
+  await field(page,'validation.history.every_episodes').fill('50');
   await field(page,'training.recording.byte_limit').fill('');
   await reviewButton(page).press('Enter');
   const file=await download(page,'#resolved');
@@ -124,6 +137,9 @@ test('large five-leg study resolves with the requested PPO and seed settings',li
   assert.equal(workload.seconds,5400000);
   assert.equal(workload.decisions,900000);
   assert.equal(exposure[0].checkpoints.count_per_learner,300);
+  assert.equal(exposure[0].validation.selected_checkpoints_per_learner,30);
+  assert.equal(exposure[0].validation.reused_final.episodes,1);
+  assert.equal(exposure[0].validation.additional_simulations.episodes,29);
   assert.equal(exposure[0].learning.configured_batch_size,32);
   assert.equal(exposure[0].learning.effective_batch_size,6);
   const {environment,algorithm,training,validation,evaluation}=variants[0].config;
@@ -141,13 +157,115 @@ test('large five-leg study resolves with the requested PPO and seed settings',li
   assert.equal(algorithm.parameters.n_steps,6);
   assert.equal(algorithm.parameters.batch_size,32);
   assert.deepEqual(training.policy_seeds,[11]);
-  assert.deepEqual(training.traffic_seeds,[101,102,103,104,105,106]);
+  assert.deepEqual(training.traffic_seeds.slice(0,6),[101,102,103,104,105,106]);
+  assert.equal(new Set(training.traffic_seeds).size,1500);
   assert.deepEqual(validation.traffic_seeds,[23]);
   assert.deepEqual(evaluation.traffic_seeds,[24,25]);
   assert.equal(training.episodes,1500);
-  assert.ok((await page.locator('#d-aside').innerText()).includes('Each schedule is used 250 times.'));
+  await expect(page.locator('#d-aside [data-fix="algorithm.parameters.n_steps"]')).toContainText('150,000 updates');
+  await expect(page.locator('#d-aside [data-fix="training.traffic_seeds"]')).toHaveCount(0);
+  const schedule=page.locator('#validation-episodes-0');
+  await schedule.locator('summary').click();
+  await expect(schedule.getByRole('status')).toHaveText('Episodes 1–30 of 30');
+  await expect(schedule.locator('.d-checkpoint-episodes')).toContainText('1,500');
   assert.equal(training.recording.byte_limit,undefined);
   assert.ok((await readFile(await download(page,'#summary'),'utf8')).includes('five_leg'));
+  await page.locator('#d-aside [data-fix="algorithm.parameters.n_steps"]').click();
+  const steps=field(page,'algorithm.parameters.n_steps');
+  const batch=field(page,'algorithm.parameters.batch_size');
+  await expect(steps).toBeFocused();
+  await page.getByRole('button',{name:'Use controller defaults'}).click();
+  await expect(steps).toHaveValue('');
+  await expect(batch).toHaveValue('');
+  await page.locator('#undoDraft').click();
+  await page.locator('.vj-advanced summary').click();
+  await expect(steps).toHaveValue('6');
+  await expect(batch).toHaveValue('32');
+  await assertNoExecution();
+});
+
+test('managed seeds retain large anchors, repeat edits, undo and saved order', {timeout:90000}, async t=>{
+  const {page,url,assertNoExecution}=await startWorkbench(t,{width:390,height:850});
+  await page.goto(url+'#designer/new-demo');
+  await section(page,2).click();
+  const episodes=field(page,'training.episodes');
+  const mode=field(page,'seedPolicy.mode');
+  const period=field(page,'seedPolicy.repeat_every');
+  const exportStudy=async()=>{
+    await page.locator('#studyNext').click();
+    const plan=JSON.parse(await readFile(await download(page,'#resolved'),'utf8'));
+    await page.locator('#backDesigner').click();
+    await expect(episodes).toBeVisible();
+    return plan;
+  };
+  const save=async()=>{
+    await page.locator('#saveDraft').click();
+    await expect(page.locator('#d-message')).toHaveText('Saved locally.');
+  };
+  await page.locator('#draftName').fill('Seed source');
+  await episodes.fill('10001');
+  await save();
+  await page.reload();
+  await expect(episodes).toHaveValue('10001');
+  const large=await exportStudy();
+  const full=large.variants[0].config.training.traffic_seeds;
+  assert.equal(new Set(full).size,10001);
+  assert.deepEqual(large.variants[0].config.validation.traffic_seeds,[23]);
+  await episodes.fill('2');
+  await save();
+  await page.reload();
+  await expect(episodes).toHaveValue('2');
+  const small=await exportStudy();
+  assert.deepEqual(small.variants[0].config.training.traffic_seeds,full.slice(0,2));
+  await episodes.fill('10001');
+  assert.deepEqual((await exportStudy()).variants[0].config.training.traffic_seeds,full);
+
+  await page.locator('#duplicate').click();
+  await expect(page.locator('#draftName')).toHaveValue('Seed source copy');
+  await section(page,2).click();
+  await episodes.fill('1503');
+  await mode.selectOption('repeat');
+  await period.fill('10');
+  await page.locator('#factor').selectOption('training.episodes');
+  await page.locator('#alternatives').fill('1506');
+  await expect(page.locator('#d-seed-preview')).toContainText('150 full cycles · 3 episodes');
+  assert.deepEqual((await exportStudy()).variants.map(v=>v.config.training.traffic_seeds),[full.slice(0,10),full.slice(0,10)]);
+
+  await page.locator('#seedAdvanced summary').click();
+  await page.locator('#seedPosition').fill('2');
+  await page.locator('#seedReplacement').fill('23');
+  await page.locator('#previewSeeds').click();
+  await expect(page.locator('#seedEditStatus')).toContainText(/position 2.*overlap/i);
+  await expect(page.locator('#applySeeds')).toBeDisabled();
+  await page.locator('#seedReplacement').fill('2057');
+  await page.locator('#previewSeeds').click();
+  await expect(page.locator('#seedEditStatus')).toContainText('Position 2 · 102 → 2,057');
+  await page.locator('#applySeeds').click();
+  const edited=await exportStudy();
+  const expected=full.slice(0,10);
+  expected[1]=2057;
+  assert.deepEqual(edited.variants.map(v=>v.config.training.traffic_seeds),[expected,expected]);
+  assert.deepEqual(edited.draft.seedPolicy,{mode:'repeat',repeat_every:10});
+  await page.locator('#undoDraft').click();
+  assert.deepEqual((await exportStudy()).variants[0].config.training.traffic_seeds,full.slice(0,10));
+  await save();
+  await page.reload();
+  await expect(period).toHaveValue('10');
+  await expect(page.locator('#d-seed-preview')).toContainText('150 full cycles · 3 episodes');
+
+  await page.locator('#seedAdvanced summary').click();
+  await page.locator('#seedAction').selectOption('saved');
+  const saved=page.locator('#seedSaved');
+  const seedSource=saved.getByRole('option',{name:/^Seed source ·/});
+  await expect(seedSource).toHaveCount(1);
+  await saved.selectOption(await seedSource.getAttribute('value'));
+  await page.locator('#previewSeeds').click();
+  await expect(page.locator('#seedEditStatus')).toContainText('The draft will use exact seed lists.');
+  await page.locator('#applySeeds').click();
+  const reuse=await exportStudy();
+  assert.deepEqual(reuse.draft.seedPolicy,{mode:'explicit'});
+  assert.deepEqual(reuse.variants.map(v=>v.config.training.traffic_seeds),[full.slice(0,2),full.slice(0,2)]);
+  await assertReflow(page);
   await assertNoExecution();
 });
 
@@ -167,15 +285,15 @@ test('narrow study repairs seed, alternative, recording and detector errors',lim
   await page.locator('.d-options input[value="raw"]').check();
   await expect(page.locator('#matrix tr')).toHaveCount(3);
   await capture(page,'variants');
-  await page.locator('.d-jump [data-edit="training.policy_seeds"]').press('Enter');
-  const validation=field(page,'validation.traffic_seeds');
-  await validation.fill('101');
+  await page.locator('.d-jump [data-edit="seedPolicy.mode"]').press('Enter');
+  const validation=field(page,'seedPolicy.validation');
+  await validation.fill('0');
   await page.locator('#studyNext').press('Enter');
   await expect(page.locator('#d-validation')).toBeFocused();
   await page.locator('#d-validation button').press('Enter');
   await expect(validation).toBeFocused();
   await capture(page,'seed-error');
-  await validation.fill('23');
+  await validation.fill('1');
   const cap=field(page,'training.recording.byte_limit');
   await cap.fill('1');
   await expect(cap).toHaveAttribute('aria-invalid','true');
@@ -534,7 +652,7 @@ test('advanced controller defaults, comparison limits and latest revision across
     await expect(page.locator('#matrix tr')).toHaveCount(7);
   }
   await page.locator('#alternatives').fill('');
-  await field(page,'training.policy_seeds').fill('13, 11');
+  await setSeedList(page,'training.policy_seeds',[13,11]);
   await field(page,'workers').fill('2');
   await expect(page.locator('#d-aside')).not.toHaveAttribute('aria-busy','true');
   let resume,started;
@@ -631,7 +749,7 @@ test('first study explains the controller, matched timing and which file to shar
   await expect(page.locator('#d-panel')).not.toContainText('Source example');
   await capture(page,'controller-help');
   await section(page,2).click();
-  await expect(page.locator('#d-seed-format')).toContainText('learner seed 11 starts one learner');
+  await expect(page.locator('#d-seeds-note')).toContainText('All variants face the same sequence');
   await page.locator('#alternatives').fill('6, 6');
   await expect(page.locator('#alternatives')).toHaveAttribute('aria-invalid','true');
   await page.locator('#alternatives').fill('6');
@@ -653,7 +771,7 @@ test('first study explains the controller, matched timing and which file to shar
   await expect(page.locator('.d-recap')).toContainText('Scaled traffic and stage indicators (traffic_v1)');
   await expect(page.locator('.d-recap')).toContainText('Negative accumulated queue (queue_sum)');
   await expect(page.locator('#d-panel')).not.toContainText('Source run');
-  await expect(page.locator('#d-aside')).toContainText('3,456 s');
+  await expect(page.locator('#d-aside')).toContainText('2,808 s');
   await expect(page.locator('#d-aside')).toContainText('2 MB explicit limit');
   await capture(page,'sharing');
   const plan=JSON.parse(await readFile(await download(page,'#resolved'),'utf8'));
@@ -661,7 +779,7 @@ test('first study explains the controller, matched timing and which file to shar
   assert.deepEqual(plan.workload.jobs.map(job=>job.decisions),[72,108]);
   assert.deepEqual(plan.workload.jobs.map(job=>job.seconds),[648,648]);
   assert.deepEqual(['seconds','validationSeconds','finalValidationSeconds','evaluationSeconds','referenceSeconds']
-    .map(key=>plan.workload[key]),[1296,648,216,432,864]);
+    .map(key=>plan.workload[key]),[1296,0,216,432,864]);
   assert.deepEqual(plan.referenceControls.map(r=>r.requestSeconds),[9,6]);
   assert.deepEqual(plan.exposure.map(e=>[e.learning.rollout_decisions,e.learning.configured_batch_size]),[[6,6],[6,6]]);
   await expect(page.locator('#d-aside')).toContainText('Total disk / wall time');
@@ -754,11 +872,11 @@ test('unsupported scenarios and measurements cannot replace a valid draft',limit
   await expect(field(page,'training.recording.byte_limit')).toHaveValue('');
   await expect(page.locator('#d-aside')).toContainText('no explicit cap');
   const validTotal=await page.locator('.d-large').textContent();
-  const validation=field(page,'validation.traffic_seeds');
-  await validation.fill('10000');
+  const validation=field(page,'seedPolicy.validation');
+  await validation.fill('0');
   await expect(page.locator('#d-aside')).toContainText('Estimate from the last valid settings');
   await expect(page.locator('.d-large')).toHaveText(validTotal);
-  await validation.fill('501, 502, 503, 504');
+  await validation.fill('4');
   await expect(page.locator('#d-aside')).not.toHaveAttribute('aria-busy','true');
   await page.locator('.d-tools summary').click();
   const draft=JSON.parse(await readFile(await download(page,'#exportDraft'),'utf8'));
@@ -1006,20 +1124,21 @@ for(const nativeZoom of [false,true])test('keyboard remedies for reused traffic 
     await page.keyboard.type(value);
     await expect(page.locator('#d-aside')).not.toHaveAttribute('aria-busy','true');
   };
-  const episodes=field(page,'training.episodes'),traffic=field(page,'training.traffic_seeds');
+  const episodes=field(page,'training.episodes'),traffic=field(page,'seedPolicy.mode');
   const repeated=page.locator('#d-aside [data-fix="training.traffic_seeds"]');
   const drift=page.locator('#d-aside [data-fix="training.checkpoint_every_episodes"]');
   await section(page,2).press('Enter');
   await type(episodes,'9');
-  await expect(repeated).toContainText('3 episodes reuse');
-  await expect(repeated).toContainText('9 distinct seeds');
-  await expect(repeated).toContainText('6 or fewer');
+  await expect(repeated).toHaveCount(0);
+  await setSeedList(page,'training.traffic_seeds',[101,102,103,104,105,106]);
+  await expect(repeated).toContainText('Vary traffic');
   await repeated.press('Enter');
   await focusShot(traffic,'traffic');
-  await type(traffic,'101,102,103,104,105,106,107,108,109');
+  await traffic.selectOption('automatic');
   await expect(repeated).toHaveCount(0);
-  await type(traffic,'101,102,103,104,105,106');
-  await expect(repeated).toHaveCount(1);
+  await traffic.selectOption('repeat');
+  await expect(page.locator('#d-seed-preview')).toContainText('1 full cycle · 3 episodes');
+  await traffic.selectOption('automatic');
   await type(episodes,'6');
   await expect(repeated).toHaveCount(0);
   const cadence=field(page,'training.checkpoint_every_episodes');
@@ -1028,7 +1147,7 @@ for(const nativeZoom of [false,true])test('keyboard remedies for reused traffic 
   await page.locator('.vj-advanced summary').press('Enter');
   const steps=field(page,'algorithm.parameters.n_steps');
   await type(steps,'8');
-  await expect(drift).toContainText('Next aligned Save every setting for this variant: 4 episodes');
+  await expect(drift).toContainText('Set Save every to a multiple of 2 episodes');
   await drift.press('Enter');
   await focusShot(cadence,'cadence');
   await type(cadence,'4');
@@ -1047,14 +1166,14 @@ for(const nativeZoom of [false,true])test('keyboard remedies for reused traffic 
   await matrix.press('ArrowRight');
   t.diagnostic('matrix client/scroll '+JSON.stringify(await matrix.evaluate(e=>[e.clientWidth,e.scrollWidth,e.scrollLeft])));
   await assertReflow(page);
-  const validation=field(page,'validation.traffic_seeds');
-  await type(validation,'101');
+  const validation=field(page,'seedPolicy.validation');
+  await type(validation,'0');
   await page.locator('#studyNext').press('Enter');
   await expect(page.locator('#d-validation')).toBeFocused();
   await expect(page.locator('#d-error-list')).toHaveAttribute('aria-live','polite');
   await page.locator('#d-validation button').first().press('Enter');
   await focusShot(validation,'validation');
-  await type(validation,'23');
+  await type(validation,'1');
   await expect(page.locator('#d-validation')).toBeHidden();
   await expect(validation).toBeFocused();
   await page.locator('#studyNext').press('Enter');
@@ -1066,7 +1185,7 @@ test('six comparison factors preserve ordered splits and repairs across sections
   const {page,url,assertNoExecution}=await startWorkbench(t);
   await page.goto(url+'#designer/new-demo');
   await section(page,2).click();
-  await field(page,'training.policy_seeds').fill('13,11');
+  await setSeedList(page,'training.policy_seeds',[13,11]);
   await field(page,'workers').fill('2');
   const factor=page.locator('#factor'),alts=page.locator('#alternatives');
   for(const key of ['environment.reward','environment.demand','algorithm.inputs','training.episodes','environment.duration_s','environment.decision_s']){
@@ -1083,13 +1202,14 @@ test('six comparison factors preserve ordered splits and repairs across sections
     const count=numeric?6:2;
     await expect(page.locator('#matrix tbody tr')).toHaveCount(count);
     if(key==='environment.decision_s'){
-      const validation=field(page,'validation.traffic_seeds');
-      await validation.fill('101');
+      const validation=field(page,'validation.history.every_episodes');
+      await field(page,'validation.history.mode').selectOption('periodic');
+      await validation.fill('0');
       await section(page,1).press('Enter');
       await expect(validation).toHaveCount(0);
       await page.locator('#d-error-list button').first().press('Enter');
       await expect(validation).toBeFocused();
-      await validation.fill('23');
+      await validation.fill('2');
       await expect(page.locator('#matrix tbody tr')).toHaveCount(6);
       await expect(field(page,'workers')).toHaveValue('2');
       await page.locator('#matrix').evaluate(e=>e.scrollIntoView({block:'center'}));
@@ -1232,7 +1352,7 @@ test('held-out order invalidates definition and worker changes require new local
   await page.goto(url+'#designer/new-demo');
   await section(page,2).press('Enter');
   await page.locator('#alternatives').fill('6');
-  await field(page,'training.policy_seeds').fill('11,13');
+  await setSeedList(page,'training.policy_seeds',[11,13]);
   const saved=page.waitForResponse(r=>r.url()===url+'drafts'&&r.request().method()==='POST');
   await page.locator('#saveDraft').click();
   const receipt=await (await saved).json();

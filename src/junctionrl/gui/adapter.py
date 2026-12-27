@@ -146,6 +146,8 @@ def _split_errors(config):
 
 def _error_path(message, config):
     """Map the pinned package's unstructured validation errors to editable controls."""
+    if "validation.history" in message:
+        return "validation.history.every_episodes" if "every_episodes" in message else "validation.history.mode"
     if "observation_profile" in message:
         return "environment.observation_profile"
     if "reward_combination" in message:
@@ -584,6 +586,26 @@ def _scores(root, run, validation):
     _require(isinstance(expected, list) and expected and len(set(expected)) == len(expected)
              and all(type(n) is int and 0 <= n <= MAX_SEED for n in expected), f"Invalid {phase} traffic seeds")
     if validation:
+        if "history" in run["config"]["validation"] or "selected_checkpoints" in data or "history" in data:
+            from ..experiments.evidence import validate_checkpoint_rows
+            policies = _local(root / "policies", root)
+            retained = {}
+            for seed in run["config"]["training"]["policy_seeds"]:
+                directory = _local(policy_directory(root, seed), policies)
+                pointer = _bounded_json(directory / "latest.json")
+                names = pointer.get("history")
+                if names is None:
+                    retained = None
+                    break
+                _require(names and names[-1] == pointer["checkpoint"] == data["checkpoints"][str(seed)],
+                         "Stale scheduled validation. Reopen the completed run.")
+                inventory = {}
+                for name in names:
+                    match = re.fullmatch(r"episode-([0-9]+)-[a-f0-9]+", name)
+                    _require(match and name not in inventory, "Invalid retained checkpoint inventory")
+                    inventory[name] = int(match[1])
+                retained[seed] = inventory
+            validate_checkpoint_rows({"config": run["config"]}, data, retained)
         groups = {}
         for p in pairs:
             if p["policy_seed"] != learner["seed"]:

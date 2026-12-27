@@ -24,7 +24,7 @@ def test_catalogue():
         supported_metrics("unknown")
 
 
-def _job(folder, count=2):
+def _job(folder, count=2, *, final_only=False):
     pytest.importorskip("yaml")
     job = dict(id=folder.name, target="local", state="completed", exitCode=0, definitionId="d" * 64,
                attempt=1, attemptId="a" * 32, previousAttemptId=None, total=count, yamlDigests=[], results=[])
@@ -32,6 +32,9 @@ def _job(folder, count=2):
     checkpoints = {str(s): f"episode-000006-{s}" for s in seeds}
     for index in range(1, count + 1):
         config = starter()["config"]
+        if not final_only:
+            # The historical jobs predate configurable checkpoint scoring.
+            config["validation"].pop("history", None)
         config["training"]["policy_seeds"] = seeds
         if index % 2 == 0:
             config["algorithm"] = dict(name="dqn", device="cpu", inputs="traffic_v1", parameters={})
@@ -92,6 +95,27 @@ def _write_and_rehash(path, data, *, evidence_version=None):
     """Keep checksums current so semantic faults reach the evidence reader."""
     write_json(path, data)
     record_report(path.parent, ["plot.svg"], evidence_version=evidence_version)
+
+
+def test_final_only_with_multiple_retained_models(tmp_path):
+    job = _job(tmp_path, 1, final_only=True)
+    root = tmp_path / "variant-1"
+    evidence = _checkpoint_evidence(root)
+    evidence["history"] = {"mode": "final"}
+    evidence["selected_checkpoints"] = {s: [name] for s, name in evidence["checkpoints"].items()}
+    evidence["pairs"] = [row for row in evidence["pairs"] if row["completed_episodes"] == 6]
+    write_json(root / "checkpoint-validation.json", evidence)
+    report = read_json(root / "report.json")
+    for policy in report["policies"]:
+        policy["validation_history"] = dict(source="checkpoint-validation.json", retained=2,
+                                            completed_episodes=[6], scores=1)
+    _write_and_rehash(root / "report.json", report)
+    variant, = results(tmp_path, job, ["arrived"])["variants"]
+    assert variant["checkpointValidation"] == dict(status="verified", rows=3)
+    report["policies"][0]["validation_history"]["retained"] = 1
+    _write_and_rehash(root / "report.json", report)
+    variant, = results(tmp_path, job, ["arrived"])["variants"]
+    assert variant["verified"] and variant["checkpointValidation"]["status"] == "invalid"
 
 
 def test_multiple_learners_variants_and_citations(tmp_path):

@@ -154,6 +154,22 @@ def test_discovery_and_preview(capsys, tmp_path, monkeypatch, worker):
     worker.assert_not_called()
 
 
+def test_resolved_approval_is_replayable_without_generation_policy(tmp_path, draft, worker):
+    draft["configs"].append(deepcopy(draft["configs"][0]))
+    draft["configs"][1]["training"]["episodes"] = 13
+    generated = dict(draft, seedPolicy={"mode": "automatic"})
+    before = deepcopy(generated)
+    plan = study.preview(tmp_path, generated)
+    assert generated == before
+    configs = [v["config"] for v in plan["definition"]["variants"]]
+    seeds = configs[0]["training"]["traffic_seeds"]
+    assert len(set(seeds)) == 13 and configs[1]["training"]["traffic_seeds"] == seeds
+    assert study.preview(tmp_path, dict(draft, configs=configs))["studyId"] == plan["studyId"]
+    with pytest.raises(ValueError, match="Approval"):
+        study.run(tmp_path, dict(draft, seedPolicy={"mode": "repeat", "repeat_every": 1}), plan["studyId"])
+    worker.assert_not_called()
+
+
 def test_six_variants_and_protected_design(tmp_path, draft, worker):
     template, = draft["configs"]
     draft["configs"] = []

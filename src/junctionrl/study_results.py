@@ -141,6 +141,10 @@ def _checkpoint_validation(root, config, validation, report, exposure):
         validate_checkpoint_rows({"config": config}, scores, retained if has_history else None,
                                  decisions=committed_decisions if has_history else None)
         validate_final_scores(config, validation, scores["checkpoints"], scores["pairs"])
+        if "history" in config["validation"]:
+            from .experiments.reporting import validate_history_summary
+
+            validate_history_summary(report, scores["pairs"], retained if has_history else None)
         if versioned and (type(report.get("checkpoint_validation_rows")) is not int
                           or report["checkpoint_validation_rows"] != len(scores["pairs"])):
             raise ValueError("Report validation count disagrees with raw measurements")

@@ -148,6 +148,17 @@ Check three things before interpreting **Compare** or **Final evaluation**:
 #### How do I disable single-key shortcuts or adjust table density?
 Open **Settings → Display** to toggle **Single-key shortcuts (`/ for search, ? for help`)** or **Compact rows**. Display changes save immediately in the browser; **Settings → Cloud** changes require **Save changes** (or **Reload** to discard unsaved cloud edits).
 
+### Automatic seeds, validation history, and supplemental scoring
+
+#### Why don't I see seed lists in a new demo, and how do I repeat a fixed set or edit exact seeds?
+New generated drafts default **Study → Learners and traffic → Training traffic** to **Vary traffic** so resizing episodes never requires manual seed typing. To cycle a fixed schedule in order, choose **Repeat a fixed set** and set **Repeat every (episodes)** (full cycles and any partial final cycle are shown). To paste or edit exact ordered seeds, open **Advanced seeds** and preview changes before applying. Fixed-window benchmarks (`tempe_i744`) keep their pinned windows, and older drafts without a seed policy reopen with their explicit lists untouched.
+
+#### Why did my demo validate only the final checkpoint, and how do I score earlier saved checkpoints?
+New demonstrations default **Study → Saves and validation** to **Final only** to avoid unnecessary intermediate validation. Choose **Periodic** (**Save every (episodes)** and **Validate every (episodes), plus the last**) or **Every saved checkpoint** before launching, and inspect **Review & jobs → Saves and validation workload** (using **Show all … validation episodes** with **Previous** / **Next** on larger plans). After a run finishes, score additional retained checkpoints locally from **Results → Overview → Score saved checkpoints** (**Choose episodes** → **Review saved checkpoints** → check trust → **Approve and score checkpoints**) or via `junctionrl score-checkpoints`. Supplemental results stay separate in **Supplemental scoring result** (`supplemental/<requestId>/scores.json`) and never modify scheduled validation or held-out reports.
+
+#### **Execution** shows **Checkpoint scoring** or **Retry remaining validation**—will retrying retrain my model?
+No. **Checkpoint scoring** tracks completed/total validation draws, verified final-score reuse, learner, actual episode, validation seed, and update time separately from durable completion. On a stopped job, **Retry remaining validation** previews scheduled, verified, and remaining draws, preserves saved training checkpoints, and resumes only the unfinished validation pairs.
+
 ## Report a problem cleanly
 
 When opening an issue or asking another engineer to reproduce a failure, include a minimal configuration, installed package versions, operating system, Python version, `RL_TSC_BACKEND` value, expected outcome and the very first failing step. Attach the traffic seed and learner seed whenever the behaviour depends on a simulation or rollout. Remove access tokens, machine-specific account paths and private traffic data before sharing any file, following [contributing](../CONTRIBUTING.md). For sizing or platform boundaries behind a failure, revisit [resource planning](performance.md) or [cloud options](cloud.md).

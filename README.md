@@ -7,6 +7,10 @@
   <a href="https://pypi.org/project/junctionrl/"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fpypi.org%2Fpypi%2Fjunctionrl%2Fjson&amp;query=%24.info.requires_python&amp;label=python&amp;color=blue" alt="Required Python version"></a>
   <a href="https://github.com/ACabrejas/JunctionRL/actions/workflows/tests.yml"><img src="https://github.com/ACabrejas/JunctionRL/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/ACabrejas/JunctionRL" alt="MIT Licence"></a>
+  <a href="https://acabrejas.github.io/JunctionRL/"><img src="https://img.shields.io/badge/docs-online%20manual-0f766e" alt="Online Manual"></a>
+  <a href="#support--compatibility"><img src="https://img.shields.io/badge/SUMO-1.29.0-blue" alt="SUMO 1.29.0"></a>
+  <a href="#support--compatibility"><img src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux-lightgrey" alt="Platform: Windows and Linux"></a>
+  <a href="https://doi.org/10.5281/zenodo.25671365"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.25671365.svg" alt="Zenodo Concept DOI 10.5281/zenodo.25671365"></a>
 </p>
 
 <p align="center">
@@ -33,7 +37,7 @@ Most RL traffic-control scripts blur what an agent *requests* with what the sign
 
 - **Decoupled signal clocks & reviewed timing** — `StageClock` and `TwoStageTiming` enforce minimum green, amber, all-red, and maximum green independently of the learner, exposing feasible `request_mask()` actions (vehicle-only), exact `step_duration_s` for partial terminal holds, and opt-in reviewed `signal_timing` and `fixed_green_s` overrides on protected junctions.
 - **Physical-time discounting & interval fidelity** — Scale discount factors to physical seconds (`discount_factor`, `interval_reward`) and preview effective batch size, rollout overshoot, discount half-life, and checkpoint boundaries before starting SUMO (`junctionrl check-config --preview`).
-- **Service-aware, route-matched evaluation** — Verify scheduled `routes_sha256` digests, report `scheduled`, `inserted`, `arrived`, `not_inserted`, `inserted_without_arrival`, `admission_fraction`, and `completion_fraction` alongside queue and time loss, validate every retained checkpoint across reserved validation draws, and check copied reports with `junctionrl verify-report`.
+- **Service-aware, route-matched evaluation** — Verify scheduled `routes_sha256` digests, report `scheduled`, `inserted`, `arrived`, `not_inserted`, `inserted_without_arrival`, `admission_fraction`, and `completion_fraction` alongside queue and time loss, separate checkpoint saving from validation history (`final`, `periodic`, or `all` with final-score reuse and explicit local `junctionrl score-checkpoints`), and check copied reports with `junctionrl verify-report`.
 - **Literature-cited reward catalogue** — 82 entries (66 definitions and 16 weight presets) linked to source papers and equations, with strict sign, unit, and missing-sensor validation—using identical standard-library code online and offline.
 - **Zero-dependency offline audit & guarded local runs** — Core `junctionrl` uses only the Python standard library to relabel SHA-256-verified episodes, audit state-action coverage, and create leakage-free splits across repeated seeds and counterfactual branches via union-find; local runs use atomic checkpoint commits, per-volume free-space reserves (`JUNCTIONRL_LOCAL_RESERVE_BYTES`, default 512 MiB), optional explicit recording caps, and separate live vs. committed progress.
 - **External-agent ready, researcher controlled** — Versioned JSON and Python study APIs (`junctionrl study`) and named editable presets (`junctionrl preset`) let external AI tools preview validated studies, run one explicitly approved local or cloud study, and cite verified results—with zero embedded chat, model, or autonomy loop, and **Allow cloud spending** off by default.
@@ -263,7 +267,7 @@ if "queue_mean" in data.available_rewards():
 
 | Area | Status | Scope & boundaries |
 | --- | --- | --- |
-| **SUMO 1.29.0 headless** (workbench, YAML runner, presets, baselines, rewards, offline audit) | **Supported** | Verified on **Windows** with `libsumo` in 0.6.2. **Linux** `traci` support rests on historical releases with no 0.6.2 Linux, Docker, or remote checks. Optional Linux `libsumo` requires compatible wheels and explicit `RL_TSC_BACKEND` with no silent auto-switch. macOS is unverified, and `--gui` forces `traci` as **Experimental**. |
+| **SUMO 1.29.0 headless** (workbench, YAML runner, presets, baselines, rewards, offline audit) | **Supported** | Verified on **Windows** with `libsumo` in 0.6.3. **Linux** `traci` support rests on historical releases with no 0.6.3 Linux, Docker, or remote checks. Optional Linux `libsumo` requires compatible wheels and explicit `RL_TSC_BACKEND` with no silent auto-switch. macOS is unverified, and `--gui` forces `traci` as **Experimental**. |
 | **External-agent study interface & manual Notebook** ([study](docs/study.md), [notebook](docs/research.md)) | **Supported (local)** | Shared presets, `POST /study/preview`, explicit approval, local queue, live vs. committed progress, verified results, and Workbench inspection on Windows; release-specific acceptance outcomes are published in each release's notes. |
 | **Measured timings & limits** ([performance](docs/performance.md)) | **Measured limits** | On Windows 3,600 s Queue runs with matched archives and identical episode hashes, `five_leg` arterial research collection with writes moved from 21.024 to 5.966 s on `traci`, and congested `protected_cross` internal `queue_pln` without recording moved from 2.997 to 1.747 s on `libsumo`. These figures do not generalise to PPO, other workloads, or other platforms. See [docs/performance.md](docs/performance.md) for full tables and limits. |
 | **Online & offline RL** | **Supported / Experimental** | `ppo`, `a2c`, and `dqn` have end-to-end verified workflows; the other 10 online methods and 6 CPU offline batch methods are **Experimental** (fixture-verified). |
@@ -294,14 +298,15 @@ JunctionRL began from doctoral research on traffic signal control and is maintai
 
 - **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, test suites, and review guidelines.
 - **Licence:** Released under the [MIT Licence](LICENSE). See [NOTICE](NOTICE) for third-party notices and dependency licences.
-- **Citation:** Structured metadata is maintained in [CITATION.cff](CITATION.cff):
+- **Citation:** Structured metadata is maintained in [CITATION.cff](CITATION.cff) (Zenodo Concept DOI [10.5281/zenodo.25671365](https://doi.org/10.5281/zenodo.25671365)):
 
 ```bibtex
 @software{cabrejas_egea_junctionrl,
   author  = {Cabrejas Egea, Alvaro},
   title   = {JunctionRL},
-  version = {0.6.2},
+  version = {0.6.3},
   year    = {2026},
+  doi     = {10.5281/zenodo.25671365},
   url     = {https://github.com/ACabrejas/JunctionRL}
 }
 ```

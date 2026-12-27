@@ -8,6 +8,43 @@ from uuid import uuid4
 from .adapter import capabilities, validate_config
 
 
+def resolve_draft(configs, policy=None):
+    """Resolve matched schedules before constructing explicit study identities."""
+    from ..experiments.seeds import resolve_seeds
+    from .draft_store import MAX_BYTES
+
+    limit = ("The expanded study exceeds the 256 KiB Workbench request limit. "
+             "Use fewer variants or run this schedule with the CLI.")
+    if isinstance(policy, dict) and policy.get("mode") in ("automatic", "repeat"):
+        counts = [policy.get(key) for key in ("repeat_every", "learners", "validation", "evaluation")]
+        if policy["mode"] == "automatic":
+            counts.extend(c["training"]["episodes"] for c in configs
+                          if c["environment"]["scenario"] != "tempe_i744")
+        if any(type(n) is int and n * 2 * len(configs) > MAX_BYTES for n in counts):
+            raise ValueError(limit)
+    resolved = resolve_seeds(configs, policy)
+    if len(canonical({"configs": resolved}).encode()) > MAX_BYTES:
+        raise ValueError(limit)
+    return resolved
+
+
+def preview_variants(configs, policy=None):
+    from ..experiments.exposure import exposure
+
+    try:
+        resolved = resolve_draft(configs, policy)
+    except ValueError as exc:
+        message = str(exc)
+        path = next((f"seedPolicy.{key}" for key in ("repeat_every", "learners", "evaluation", "validation")
+                     if f"seedPolicy.{key}" in message), "seedPolicy.mode")
+        return [dict(config=None, errors=[dict(path=path, message=message)], warnings=[]) for _ in configs]
+    rows = [validate_config(config) for config in resolved]
+    for row in rows:
+        if not row["errors"]:
+            row["exposure"] = exposure(row["config"])
+    return rows
+
+
 def observation_review(config):
     profile = config["environment"].get("observation_profile")
     controls = {"encoding": config["algorithm"]["inputs"], "profile": None}

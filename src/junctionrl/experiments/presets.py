@@ -12,6 +12,7 @@ _DESCRIPTIONS = {
         "description": "Quick local demonstration with a 1 MB recording limit.",
         "assumptions": [
             "One PPO learner, six 108-second training episodes and two held-out draws.",
+            "Save every two episodes for recovery and validate only the final checkpoint.",
             "Use it to check the workflow and inspect decisions. The sample is too small to assess policy quality.",
         ],
     },
@@ -49,7 +50,7 @@ _CONFIGS = {
         training=dict(episodes=6, policy_seeds=[11], traffic_seeds=list(range(101, 107)),
                       checkpoint_every_episodes=2, tensorboard=False,
                       recording=dict(profile="research", every_episodes=1, byte_limit=1_000_000)),
-        validation=dict(traffic_seeds=[23]), evaluation=dict(traffic_seeds=[24, 25]),
+        validation=dict(traffic_seeds=[23], history=dict(mode="final")), evaluation=dict(traffic_seeds=[24, 25]),
     ),
     "research": dict(
         environment=dict(kind="junction", scenario="protected_cross", duration_s=900,

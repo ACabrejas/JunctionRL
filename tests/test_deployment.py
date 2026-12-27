@@ -58,6 +58,35 @@ def test_matched_export(tmp_path, target, interval):
     assert plan["required_extra"] == "experiment"
     assert "train validate-checkpoints evaluate report" in files["run.sh"]
     assert ("job.json" if target == "batch" else "job.sbatch") in files
+    assert "history" not in plan["resolved"]["validation"]
+
+
+@pytest.mark.parametrize("policy, size", [
+    ({"mode": "automatic"}, 9),
+    ({"mode": "repeat", "repeat_every": 3}, 3),
+])
+def test_export_keeps_the_reviewed_schedule_for_unequal_variants(tmp_path, policy, size):
+    pytest.importorskip("yaml")
+    from junctionrl.experiments.seeds import resolve_seeds
+
+    short, long = training(9), training(6)
+    short["training"]["episodes"] = 2
+    long["training"]["episodes"] = 9
+    short["validation"]["history"] = {"mode": "final"}
+    long["validation"]["history"] = {"mode": "periodic", "every_episodes": 4}
+    variants = resolve_seeds([short, long], policy)
+    seeds = variants[0]["training"]["traffic_seeds"]
+    assert len(seeds) == size
+    assert seeds == variants[1]["training"]["traffic_seeds"]
+    for config in variants:
+        reviewed = normalize(config)
+        batch = build_plan(reviewed, target="batch")
+        slurm = build_plan(reviewed, target="slurm")
+        assert batch["config.yaml"] == slurm["config.yaml"]
+        (tmp_path / "config.yaml").write_text(batch["config.yaml"], encoding="utf-8")
+        assert load_config(tmp_path / "config.yaml") == reviewed
+        for bundle in (batch, slurm):
+            assert json.loads(bundle["plan.json"])["resolved"] == reviewed
 
 
 def test_sweep_preserves_core_allocation(tmp_path):
@@ -91,6 +120,11 @@ def test_training_sweep_linkage():
     ]
     plan = json.loads(build_plan(study, target="slurm")["plan.json"])
     assert plan["resolved"] == _plan(study)
+    cfg["validation"]["history"] = {"mode": "final"}
+    sparse = json.loads(build_plan(study, target="batch")["plan.json"])
+    train = next(task for task in sparse["resolved"]["tasks"] if task["kind"] == "train")
+    assert train["config"]["validation"].pop("history") == {"mode": "final"}
+    assert sparse["resolved"] == plan["resolved"]
 
 
 def test_invalid_inputs():
@@ -110,11 +144,15 @@ def test_invalid_inputs():
             build_plan(bad, target="slurm")
 
 
-@pytest.mark.parametrize("kind", ["yaml", "json"])
+@pytest.mark.parametrize("kind", ["yaml", "periodic", "json"])
 def test_runtime_checks_without_execution(tmp_path, kind):
-    if kind == "yaml":
+    config = sweep() if kind == "json" else training()
+    if kind != "json":
         pytest.importorskip("yaml")
-    files = build_plan(training() if kind == "yaml" else sweep(), target="batch")
+    if kind == "periodic":
+        config["training"]["traffic_seeds"] = {"start": 101, "count": 6}
+        config["validation"]["history"] = {"mode": "periodic", "every_episodes": 4}
+    files = build_plan(config, target="batch")
     write_bundle(files, tmp_path)
     preflight = files["run.sh"].split("<<'PY'\n")[1].split("\nPY\n")[0]
 

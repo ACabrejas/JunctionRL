@@ -22,7 +22,7 @@ The three sample configurations in the table below each request 1,500 completed 
 
 ### Check a long five-leg PPO run before starting
 
-For JunctionRL 0.6.2, save the reviewed variant YAML and run `junctionrl check-config --config five-leg.yaml --preview`. Compare its `config` with the reviewed variant, including ordered seed lists, demand, signal timing, observation inputs, reward, discount, recording and PPO parameters. The Workbench checks the saved YAML digest and compares its resolved configuration with `manifest.json` when continuing a job. Use the same package version throughout.
+For JunctionRL 0.6.3, save the reviewed variant YAML and run `junctionrl check-config --config five-leg.yaml --preview`. Compare its `config` with the reviewed variant, including ordered seed lists, demand, signal timing, observation inputs, reward, discount, recording and PPO parameters. The Workbench checks the saved YAML digest and compares its resolved configuration with `manifest.json` when continuing a job. Use the same package version throughout.
 
 For example, assume one learner, `junction` / `five_leg`, 1,500 episodes of 3,600 seconds, a nine-second decision interval and PPO with `n_steps: 128` and `batch_size: 32`. These are example settings. Read the actual values from your preview.
 
@@ -36,7 +36,7 @@ For example, assume one learner, `junction` / `five_leg`, 1,500 episodes of 3,60
 
 The estimate assumes uninterrupted training. Check the last entry of `exposure.checkpoints.boundaries` against the published state after training. Budget separately for final validation, validation of **every** retained checkpoint including the final one, and held-out evaluation. With 15 checkpoints and four validation seeds, the four-command sequence below runs 4 + 60 validation episodes per learner.
 
-Changing only the scenario, duration and episode count in the demo leaves six training traffic seeds cycling in order, a save threshold every two episodes and a 1,000,000-byte recording cap per learner. Review `training.repeated_requested_episodes_per_learner` under `exposure`. To disable experience recording, omit `training.recording`. To keep recording without an explicit cap, omit only its `byte_limit`. An exhausted cap requires a fresh reviewed definition to change it. Preserve the original run. See [disk and progress diagnostics](diagnostics.md#budget-time-memory-and-disk-space).
+In standalone YAML (or any study request omitting `seedPolicy`), changing only the scenario, duration and episode count in an exported demo leaves six explicit training traffic seeds cycling in order, a save threshold every two episodes and a 1,000,000-byte recording cap per learner. By contrast, new generated Workbench drafts manage seeds automatically via **Vary traffic** (or **Repeat a fixed set**) and resolve exact ordered seed lists before approval. Review `training.repeated_requested_episodes_per_learner` under `exposure`. To disable experience recording, omit `training.recording`. To keep recording without an explicit cap, omit only its `byte_limit`. An exhausted cap requires a fresh reviewed definition to change it. Preserve the original run. See [disk and progress diagnostics](diagnostics.md#budget-time-memory-and-disk-space).
 
 ### Run the protected-cross example
 
@@ -69,7 +69,17 @@ Traffic variation between random arrival schedules can dwarf small controller di
 
 The three `traffic_seeds` fields under `training`, `validation` and `evaluation` must be strictly disjoint sets of integers from 0 to 2,147,483,647. You can supply an explicit list such as `[501, 502, 503, 504]` or a consecutive range such as `{start: 10000, count: 1600}`. The runner expands every range before saving `manifest.json` so the exact seeds remain auditable. If any seed appears in two phases, configuration validation rejects the file before launching SUMO.
 
-Keeping validation separate from held-out test traffic prevents optimistic reporting. Training automatically evaluates each learner's final checkpoint on `validation.traffic_seeds` and writes `validation.json` with empty baseline dictionaries. Running `junctionrl validate-checkpoints --run runs/protected-cross` goes further by loading every retained checkpoint along each learner's active history and scoring it on the same validation seeds, writing `checkpoint-validation.json`. It skips checkpoints from superseded episode histories and duplicate final snapshots so every row belongs to the published run. The checkpoint check evaluates only the validation traffic and omits baselines, so you can track learning curves on fixed traffic while keeping the held-out test set untouched.
+Keeping validation separate from held-out test traffic prevents optimistic reporting. Training automatically evaluates each learner's final checkpoint on `validation.traffic_seeds` and writes `validation.json` with empty baseline dictionaries. Running `junctionrl validate-checkpoints --run runs/protected-cross` loads retained checkpoints along each learner's active history and writes `checkpoint-validation.json`. An optional `validation.history` block controls which retained checkpoints are scored: `mode: final` (the `demo` preset default), `mode: periodic` with `every_episodes: N` (a strict multiple of `checkpoint_every_episodes`), or `mode: all` (default when `validation.history` is omitted, preserving legacy configurations). Verified final-checkpoint scores are reused without rerunning SUMO. It skips checkpoints from superseded episode histories and duplicate final snapshots so every row belongs to the published run. The checkpoint check evaluates only the validation traffic and omits baselines, so you can track learning curves on fixed traffic while keeping the held-out test set untouched.
+
+To score additional retained checkpoints locally after a run finishes, preview first and then approve explicitly with model trust:
+
+```sh
+junctionrl score-checkpoints --run runs/protected-cross --policy-seed 41 --range 5 23 --stride 2
+junctionrl score-checkpoints --run runs/protected-cross --policy-seed 41 --range 5 23 --stride 2 --approve REQUEST_ID --trust-models
+junctionrl score-progress --run runs/protected-cross --request-id REQUEST_ID
+```
+
+`score-checkpoints` accepts `--latest`, `--episodes E ...`, or `--range START END [--stride N]` and writes supplemental results separately under `supplemental/<requestId>/scores.json` without altering the original report, evaluation, or scheduled checkpoint history. Use `junctionrl score-progress --run runs/protected-cross` (without `--request-id`) to inspect scheduled validation progress.
 
 The separate `evaluate` command uses `evaluation.traffic_seeds`. For each held-out seed it runs every final policy checkpoint alongside both the fixed and queue baselines. Two traffic streams can contain the same number of vehicles yet differ in arrival times or turning movements. JunctionRL therefore compares the scheduled count and the SHA-256 digest of the route file supplied to SUMO after vehicle types and pedestrians have been assigned. A mismatch stops evaluation. Freeze your configuration, choose your checkpoint selection rule and define your comparison protocol before inspecting `evaluation.json`. For reporting conventions on full studies, see [reporting requirements](agents.md#report-learned-controller-performance).
 

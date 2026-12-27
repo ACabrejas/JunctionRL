@@ -20,13 +20,19 @@ ATTEMPT = "jr-" + "1" * 32
 
 @pytest.fixture
 def sweep():
+    return _sweep_bundle()
+
+
+def _sweep_bundle(schedule=None):
+    episodes = 5 if schedule else 2
     files = build_plan({
         "root": "local", "seed": 9, "tasks": [
             {"id": "train", "kind": "train", "config": {
                 "environment": {"kind": "junction", "scenario": "protected_cross", "duration_s": 12},
                 "algorithm": {"name": "ppo", "device": "cpu"},
-                "training": {"episodes": 2, "checkpoint_every_episodes": 1},
-            }, "seed_counts": {"policies": 2, "training": 2, "validation": 2, "evaluation": 2}},
+                "training": {"episodes": episodes, "checkpoint_every_episodes": 1},
+                **({"validation": {"history": schedule}} if schedule else {}),
+            }, "seed_counts": {"policies": 2, "training": episodes, "validation": 2, "evaluation": 2}},
             {"id": "evaluate", "kind": "evaluate", "train_task": "train"},
         ],
     }, target="batch")
@@ -39,14 +45,18 @@ def sweep():
     checkpoints = {}
     documents = {RUN + "manifest.json": {"config": config}}
     for index, seed in enumerate(seeds):
-        history = [f"episode-{number:06d}-abcd" for number in range(index + 1, 3)]
+        # The learners can finish rollouts at different actual save positions.
+        positions = (1, 3, 5) if schedule else (1, 2)
+        history = [f"episode-{number:06d}-abcd" for number in positions[index:]]
         checkpoints[str(seed)] = history[-1]
         policy = RUN + f"policies/{seed}/"
         documents[policy + "latest.json"] = {"checkpoint": history[-1], "history": history}
         for checkpoint in history:
             completed = int(checkpoint.split("-")[1])
             state = dict(completed_episodes=completed, decisions=completed * 4)
-            documents[policy + f"checkpoints/{checkpoint}/state.json"] = state
+            documents[policy + f"checkpoints/{checkpoint}/state.json"] = {
+                **state, **({"model_sha256": sha256(b"opaque").hexdigest()} if schedule else {})
+            }
             documents[policy + f"checkpoints/{checkpoint}/model.zip"] = b"opaque"
             for traffic_seed in config["validation"]["traffic_seeds"]:
                 scores.append(dict(policy_seed=seed, checkpoint=checkpoint, traffic_seed=traffic_seed,
@@ -60,9 +70,9 @@ def sweep():
         ])
     evaluation = documents[RUN + "evaluation.json"]
     report = dict(
-        environment=config["environment"], algorithm=config["algorithm"]["name"], requested_episodes=2,
+        environment=config["environment"], algorithm=config["algorithm"]["name"], requested_episodes=episodes,
         routes_verified=True, figures=["plots.svg"], evaluation_traffic_seeds=config["evaluation"]["traffic_seeds"], policies=[
-            dict(policy_seed=seed, checkpoint=checkpoints[str(seed)], completed_episodes=2, decisions=8,
+            dict(policy_seed=seed, checkpoint=checkpoints[str(seed)], completed_episodes=episodes, decisions=episodes * 4,
                  paired_differences={name: _differences(evaluation["pairs"], str(seed), name)
                                      for name in ("fixed", "queue")})
             for seed in seeds
@@ -111,6 +121,69 @@ def test_nested_batch_report(sweep, historical):
         del documents[RUN + "checkpoint-validation.json"]
     source = _archive(files, documents)
     assert verify_archive(source, files, ATTEMPT) == sha256(source.getvalue()).hexdigest()
+
+
+@pytest.mark.parametrize("schedule, selected", [
+    ({"mode": "final"}, [5]),
+    ({"mode": "periodic", "every_episodes": 2}, [3, 5]),
+    ({"mode": "all"}, [1, 3, 5]),
+])
+def test_batch_selection_uses_saved_episodes_and_preserves_all_models(schedule, selected):
+    files, documents = _sweep_bundle(schedule)
+    scores = documents[RUN + "checkpoint-validation.json"]
+    scores["history"] = schedule
+    scores["selected_checkpoints"] = {
+        seed: [name for name in documents[RUN + f"policies/{seed}/latest.json"]["history"]
+               if int(name.split("-")[1]) in selected]
+        for seed in scores["checkpoints"]
+    }
+    scores["pairs"] = [row for row in scores["pairs"] if row["completed_episodes"] in selected]
+    report = documents[RUN + "report.json"]
+    report["checkpoint_validation_rows"] = len(scores["pairs"])
+    for policy in report["policies"]:
+        learner = str(policy["policy_seed"])
+        retained = documents[RUN + f"policies/{learner}/latest.json"]["history"]
+        points = [int(name.split("-")[1]) for name in scores["selected_checkpoints"][learner]]
+        policy["validation_history"] = dict(source="checkpoint-validation.json", retained=len(retained),
+                                            completed_episodes=points, scores=2 * len(points))
+    source = _archive(files, documents)
+    assert verify_archive(source, files, ATTEMPT) == sha256(source.getvalue()).hexdigest()
+
+    # Recomputed checksums cannot make a contradictory selection authoritative.
+    seed = next(iter(scores["checkpoints"]))
+    if schedule["mode"] == "periodic":
+        # Both advertised selection and rows omit the same required, rounded save.
+        forged = deepcopy(documents)
+        subset = forged[RUN + "checkpoint-validation.json"]
+        subset["selected_checkpoints"][seed].remove("episode-000003-abcd")
+        subset["pairs"] = [row for row in subset["pairs"]
+                           if row["policy_seed"] != int(seed) or row["completed_episodes"] != 3]
+        with pytest.raises(ValueError, match="scheduled checkpoints"):
+            verify_archive(_archive(files, forged), files, ATTEMPT)
+    for fault in ("missing", "selection", "schedule", "decisions", "model", "digest", "document",
+                  "row_count", "retained_count"):
+        changed = deepcopy(documents)
+        saved = changed[RUN + "checkpoint-validation.json"]
+        if fault == "row_count":
+            changed[RUN + "report.json"]["checkpoint_validation_rows"] += 1
+        elif fault == "retained_count":
+            changed[RUN + "report.json"]["policies"][0]["validation_history"]["retained"] += 1
+        elif fault == "document":
+            del changed[RUN + "checkpoint-validation.json"]
+        elif fault == "missing":
+            saved["pairs"].pop()
+        elif fault == "selection":
+            saved["selected_checkpoints"][seed] = []
+        elif fault == "schedule":
+            del saved["history"]
+        elif fault == "decisions":
+            saved["pairs"][0]["decisions"] += 1
+        elif fault == "digest":
+            changed[RUN + f"policies/{seed}/checkpoints/episode-000001-abcd/model.zip"] = b"changed"
+        else:
+            del changed[RUN + f"policies/{seed}/checkpoints/episode-000001-abcd/model.zip"]
+        with pytest.raises(ValueError):
+            verify_archive(_archive(files, changed), files, ATTEMPT)
 
 
 def test_batch_report_verifies_paired_comparison_csv(sweep):

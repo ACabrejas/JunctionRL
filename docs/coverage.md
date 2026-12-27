@@ -52,6 +52,14 @@ Module names below are relative to `junctionrl`. For example, `junction_env` cor
 | [Allocate local workers](sweeps.md) and [estimate resource use](performance.md) | `sweep`, `estimate`, `experiments.worker_limits` | `test_sweep.py`, `test_estimate.py`, `test_parallel_learners04.py` check task dependencies, seed allocation, worker limits and disk arithmetic |
 | [Read diagnostics](diagnostics.md), [report](reports.md) and [watch](watch.md) | `experiments.diagnostics`, `experiments.reporting`, `experiments.receipts`, `experiments.dashboard`, `experiments.figures`, `experiments.evidence`, `traffic_accounting`, `watch` | `test_diagnostics.py`, `test_dashboard.py`, `test_watch.py`, `test_portability.py`, `test_qa040_traffic.py`, `test_qa040_validation.py` check probes, committed records, demand, pairing and playback |
 
+## From a draft to a scored model
+
+Start with `study.preview` when a comparison changes size. The optional `seedPolicy` passes through `experiments.seeds.resolve_seeds` before approval. Each variant receives the same ordered training list. A shorter run uses its prefix. To check exactly what a worker will replay, inspect `definition.variants` in the preview. The approval test in `test_study.py` rebuilds the same study ID from these explicit configurations.
+
+Saving a checkpoint provides a recovery point. Scoring it costs one simulation per validation draw unless a matching score is already available. Follow `experiments.validation_schedule` to see which saved models qualify, then `experiments.scoring` for the individual scores. A rollout can finish beyond a requested boundary. The report uses the completed episode number so a model that crosses two boundaries appears once.
+
+`test_scheduled_evidence.py` checks that every planned score is present when the retained models are available. A portable report can check the listed scores and final measurements. It cannot independently reconstruct a missing model inventory. `test_cli063.py` covers the separate approval required to score trusted local models later.
+
 ## Public commands
 
 Use `--help` on a command or subcommand for the installed arguments.
@@ -72,7 +80,9 @@ Use `--help` on a command or subcommand for the installed arguments.
 | `study` | Discover installed capabilities, preview a request, operate one approved study and inspect results as JSON |
 | `check-config` | Read training YAML and print the normalized settings and package version. Add `--preview` for training and evaluation exposure |
 | `train`, `resume` | Start from YAML or continue a run directory from its committed checkpoints |
-| `validate-checkpoints` | Score saved policies on the reserved validation traffic |
+| `validate-checkpoints` | Score the scheduled models on reserved validation traffic and resume verified pairs |
+| `score-checkpoints` | Preview a separate local selection and approve it explicitly before loading trusted models |
+| `score-progress` | Read the most recent scheduled or supplemental scoring update |
 | `verify-report` | Check a copied report against its checksums and reconcile current summary claims with saved measurements |
 | `evaluate`, `report` | Run the final paired evaluation, then build summaries and plots |
 | `collect`, `inspect` | Write episodes from JSON settings, then check dataset integrity |

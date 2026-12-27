@@ -181,7 +181,7 @@ def _result(root, task):
 
             result = collect(directory / "data", **task["settings"])
         elif kind == "train":
-            from .experiments.runner import resume, train
+            from .experiments.runner import resume, train, validate_checkpoints
 
             run = directory / "run"
             if (run / "manifest.json").is_file():
@@ -190,6 +190,10 @@ def _result(root, task):
                 result = resume(run)
             else:
                 result = train(run, task["config"])
+            # Legacy sweeps only performed final validation. For explicit schedules
+            # finish scoring before publishing success or unblocking evaluation.
+            if "history" in task["config"]["validation"]:
+                validate_checkpoints(run)
         else:
             from .experiments.reporting import report
             from .experiments.runner import evaluate

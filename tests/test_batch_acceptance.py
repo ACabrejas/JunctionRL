@@ -82,20 +82,27 @@ def write_archive(path, files, attempt):
                                                 started_at_utc="2026-12-24T00:00:00Z")).encode(),
               "evaluation.json": json.dumps(evaluation).encode(), "report.html": b"demo",
               "report.csv": b"demo", "summary.md": b"demo", "validation.json": json.dumps(validation).encode()}
-    report["report.json"] = json.dumps(dict(
+    summary = dict(
         schema_version=1, environment=config["environment"], algorithm="ppo",
         requested_episodes=6, routes_verified=True,
         evaluation_traffic_seeds=config["evaluation"]["traffic_seeds"],
         policies=[dict(policy_seed=11, checkpoint=checkpoint, completed_episodes=6, decisions=108,
                        paired_differences={base: _differences(evaluation["pairs"], "11", base)
                                            for base in ("fixed", "queue")})]
-    )).encode()
-    report["checkpoint-validation.json"] = json.dumps(dict(
+    )
+    scores = dict(
         phase="validation", checkpoints={"11": checkpoint},
         pairs=[dict(policy_seed=11, completed_episodes=6, decisions=108, metrics=metrics,
                     traffic_seed=seed, checkpoint=checkpoint)
                for seed in config["validation"]["traffic_seeds"]]
-    )).encode()
+    )
+    if "history" in config["validation"]:
+        scores.update(history=config["validation"]["history"], selected_checkpoints={"11": [checkpoint]})
+        summary["checkpoint_validation_rows"] = len(scores["pairs"])
+        summary["policies"][0]["validation_history"] = dict(
+            source="checkpoint-validation.json", retained=1, completed_episodes=[6], scores=len(scores["pairs"]))
+    report["report.json"] = json.dumps(summary).encode()
+    report["checkpoint-validation.json"] = json.dumps(scores).encode()
     hashes = {k: sha256(v).hexdigest() for k, v in report.items()}
     report["report-checksums.json"] = json.dumps(dict(schema_version=1, sha256=hashes)).encode()
     policy = "policies/11/"

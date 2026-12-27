@@ -1,6 +1,7 @@
 """Local run metadata and atomic checkpoint publication."""
 
 import gzip
+from hashlib import sha256
 import io
 import json
 import os
@@ -19,6 +20,29 @@ from .local_storage import ReservedWriter, check_headroom, check_run_headroom
 SCHEMA_VERSION = 1
 
 
+def model_digest(checkpoint):
+    """Fingerprint a regular local model without deserializing it."""
+    from .housekeeping import _directory, _file
+
+    _directory(checkpoint)
+    path = checkpoint / "model.zip"
+    _file(path)
+    digest = sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def verified_model_digest(checkpoint):
+    """Legacy checkpoints can be fingerprinted but have no original digest to compare."""
+    digest = model_digest(checkpoint)
+    state = read_json(checkpoint / "state.json")
+    if "model_sha256" in state and digest != state["model_sha256"]:
+        raise ValueError(f"Model changed since checkpoint publication: {checkpoint.name}")
+    return digest
+
+
 def read_json(path):
     with path.open(encoding="utf-8") as handle:
         return json.load(handle)
@@ -28,7 +52,7 @@ def write_json(path, value):
     check_headroom(path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=path.parent) as directory:
-        temporary = Path(directory) / path.name
+        temporary = Path(directory) / "data"
         with io.TextIOWrapper(io.BufferedWriter(ReservedWriter(temporary, "w"), 1024 * 1024),
                               encoding="utf-8", newline="\n") as handle:
             json.dump(value, handle, indent=2, allow_nan=False)
@@ -263,7 +287,8 @@ def save_checkpoint(directory, algorithm, model, state):
                 with gzip.GzipFile(filename=replay.name, mode="wb", compresslevel=1, fileobj=output) as zipped:
                     with io.BufferedWriter(zipped) as handle:
                         model.save_replay_buffer(handle)
-        state = {**state, "checkpoint_payload_bytes": sum(p.stat().st_size for p in staged.iterdir() if p.is_file())}
+        state = {**state, "model_sha256": model_digest(staged),
+                 "checkpoint_payload_bytes": sum(p.stat().st_size for p in staged.iterdir() if p.is_file())}
         write_json(staged / "state.json", state)
         staged.rename(checkpoints / name)
     write_json(pointer, {"checkpoint": name, "history": [*history, name]})

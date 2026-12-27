@@ -5,7 +5,7 @@ from hashlib import sha256
 from . import notebook
 from .adapter import capabilities
 from .draft_store import Conflict, read_entries
-from .execution import canonical, validated
+from .execution import canonical, resolve_draft, validated
 
 _FIELDS = {"noteId", "entryId", "draftId", "token", "alternative", "metric", "reviewer", "target"}
 _INTERVAL = "environment.decision_s"
@@ -32,6 +32,7 @@ def _study(draft, alternative):
             raise ValueError("Choose a different whole number of seconds.")
         configs.append(dict(base, environment=dict(env, decision_s=seconds)))
 
+    configs = resolve_draft(configs, draft.get("seedPolicy"))
     content = dict(format="junctionrl.workbench.definition", version=1,
                    packageVersion=capabilities()["version"], configs=configs)
     digest = sha256(canonical(content).encode()).hexdigest()
@@ -93,6 +94,7 @@ def make_plan(server, data):
     definition = _study(draft, data["alternative"])
     workload = _workload(definition, data["metric"])
     base = {key: draft[key] for key in ("id", "revision", "config", "comparison")}
+    base["config"] = definition["variants"][0]["config"]
     request = dict(schemaVersion=1, kind="proposal", question=entry["question"],
                    hypothesis=entry["hypothesis"], intendedTest=entry["intendedTest"],
                    uncertainty=entry["uncertainty"], evidence=entry["citations"], base=base,

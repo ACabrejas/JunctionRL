@@ -5,6 +5,52 @@ from math import isfinite
 from ..experiments.storage import latest_checkpoint, read_json
 
 
+def _measurements(values):
+    return {key: value for key, value in values.items()
+            if type(value) in (float, int) and isfinite(value)
+            and (key != "meanQueueVehicles" or value >= 0)}
+
+
+def _config(run):
+    manifest = run / "manifest.json"
+    try:
+        if manifest.resolve() == manifest:
+            config = read_json(manifest)["config"]
+            if isinstance(config, dict):
+                return config
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        pass
+    return {}
+
+
+def checkpoint_scoring(path, row):
+    """Read scheduled scores for the selected variant without opening a model."""
+    run = path / f"variant-{row['variant']}"
+    validation = _config(run).get("validation")
+    if not isinstance(validation, dict):
+        return None
+    history = validation.get("history", {})
+    if not isinstance(history, dict):
+        return None
+    mode = history.get("mode", "all")
+    if mode not in ("final", "periodic", "all"):
+        return None
+    progress = None
+    if row["stage"] not in {"train", "resume"}:
+        from ..experiments.scoring import score_progress
+
+        try:
+            observation = score_progress(run)
+            # Final validation during training also publishes to this file.
+            started = row.get("checkpointScoringStartedAt")
+            if observation and (not started or datetime.fromisoformat(observation["updatedAt"])
+                                >= datetime.fromisoformat(started)):
+                progress = observation
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return dict(attemptId=row["attemptId"], variant=row["variant"], historyMode=mode, progress=progress)
+
+
 def _observed(directory, attempt, seed, requested):
     path = directory / f"progress-{attempt}.json"
     try:
@@ -26,6 +72,7 @@ def _observed(directory, attempt, seed, requested):
         live = {k: data[k] for k in (*fields, "currentEpisode", "updatedAt", "state")}
         rate = data.get("attemptDecisionsPerSecond")
         live["attemptDecisionsPerSecond"] = (rate if type(rate) in (float, int) and isfinite(rate) and rate >= 0 else None)
+        live.update(_measurements({k: data.get(k) for k in ("meanQueueVehicles", "episodeReturn")}))
         return live
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         return None
@@ -34,14 +81,9 @@ def _observed(directory, attempt, seed, requested):
 def job_progress(path, row):
     """Keep the saved model counters authoritative when live observations expire."""
     run = path / f"variant-{row['variant']}"
-    training = {}
-    if run.resolve() == run:
-        try:
-            manifest = run / "manifest.json"
-            if manifest.resolve() == manifest:
-                training = read_json(manifest)["config"]["training"]
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
+    training = _config(run).get("training", {})
+    if not isinstance(training, dict):
+        training = {}
     learners = []
     active = row["state"] in {"running", "cancelling"} and row["stage"] in {"train", "resume"}
     requested = training.get("episodes")
@@ -63,7 +105,15 @@ def job_progress(path, row):
                                             ("discardedDecisionsOnResume", "discarded_decisions_on_resume")):
                             if state and type(state.get(source)) is int and state[source] >= 0:
                                 committed[key] = state[source]
-            except (OSError, ValueError, KeyError, TypeError):
+                        episodes = state.get("episodes", []) if state else []
+                        if episodes and isinstance(episodes[-1], dict):
+                            episode = episodes[-1]
+                            traffic = episode.get("traffic_metrics")
+                            committed.update(_measurements(dict(
+                                meanQueueVehicles=traffic.get("mean_queue_vehicles") if isinstance(traffic, dict) else None,
+                                episodeReturn=episode.get("return"),
+                            )))
+            except (OSError, ValueError, KeyError, TypeError, OverflowError):
                 pass
             if active:
                 live = _observed(directory, row["attemptId"], seed, requested)

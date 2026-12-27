@@ -73,6 +73,49 @@ def test_bad_input_cannot_create_sweep_directory(tmp_path, mutation):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("schedule", [None, {"mode": "final"}, {"mode": "periodic", "every_episodes": 2}])
+def test_explicit_sweep_scoring_precedes_receipt_and_recovers(tmp_path, monkeypatch, schedule):
+    from junctionrl.experiments import runner
+    from junctionrl.experiments.storage import write_json
+    from junctionrl.sweep import _result
+
+    config = _config()
+    if schedule:
+        config["tasks"][0]["config"]["validation"] = {"history": schedule}
+    task = next(t for t in _plan(config)["tasks"] if t["kind"] == "train")
+    receipt = tmp_path / "task-training" / "result.json"
+    calls = []
+
+    def train(run, resolved):
+        calls.append("train")
+        run.mkdir()
+        write_json(run / "manifest.json", {"schema_version": 1, "config": resolved})
+        return dict(run=str(run), validation=str(run / "validation.json"), policies=[])
+
+    def resume(run):
+        calls.append("resume")
+        return dict(run=str(run), validation=str(run / "validation.json"), policies=[])
+
+    def score(run):
+        assert not receipt.exists()
+        assert read_json(run / "manifest.json")["config"]["validation"]["history"] == schedule
+        calls.append("score")
+        if calls.count("score") == 1:
+            raise RuntimeError("interrupted scoring")
+
+    monkeypatch.setattr(runner, "train", train)
+    monkeypatch.setattr(runner, "resume", resume)
+    monkeypatch.setattr(runner, "validate_checkpoints", score)
+    if schedule:
+        with pytest.raises(RuntimeError, match="interrupted scoring"):
+            _result(tmp_path, task)
+        assert not receipt.exists()
+    completed = _result(tmp_path, task)
+    assert completed["status"] == "complete"
+    assert _result(tmp_path, task) == completed
+    assert calls == (["train", "score", "resume", "score"] if schedule else ["train"])
+
+
 def test_spawn_train_evaluate_and_resume(tmp_path, monkeypatch):
     pytest.importorskip("stable_baselines3")
     pytest.importorskip("sumo")

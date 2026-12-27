@@ -57,7 +57,7 @@ def _check_training(config, prefix, documents, payloads, *, require_scores=False
     training = config["training"]
     algorithm = config["algorithm"]["name"]
     required = {prefix + "manifest.json", prefix + "validation.json"}
-    if require_scores:
+    if require_scores or "history" in config.get("validation", {}):
         required.add(prefix + "checkpoint-validation.json")
     histories = {}
     for seed in training["policy_seeds"]:
@@ -138,12 +138,12 @@ def _check_results(inputs, documents, hashes, payloads=None):
                 reported = task["id"] in evaluated
                 if reported:
                     evidence.check_report_checksums(prefix, documents, hashes)
-                evidence.check_training_evidence(task["config"], prefix, documents, histories, reported=reported)
+                evidence.check_training_evidence(task["config"], prefix, documents, histories, hashes, reported=reported)
     else:
         evidence.check_report_checksums("", documents, hashes)
         config = json.loads(inputs["plan.json"])["resolved"]
         histories = _check_training(config, "", documents, payloads or set(), require_scores=True)
-        evidence.check_training_evidence(config, "", documents, histories, reported=True)
+        evidence.check_training_evidence(config, "", documents, histories, hashes, reported=True)
 
 
 class _LimitedTarStream:
@@ -259,7 +259,7 @@ def verify_archive(source, inputs, attempt):
                 hashes[key] = sha256(data).hexdigest()
             elif key is not None and item.size:
                 match = _REPORT_PATH.fullmatch(key)
-                if match and evidence.report_filename(match[1]):
+                if key.endswith("/model.zip") or (match and evidence.report_filename(match[1])):
                     digest = sha256()
                     stream_data = archive.extractfile(item)
                     for chunk in iter(lambda: stream_data.read(1024 * 1024), b""):

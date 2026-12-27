@@ -23,7 +23,10 @@ def test_refresh_preserves_legacy_validation_and_uses_fresh_final_scores(tmp_pat
     previous = {path.name: path.read_bytes() for path in (final, scores)}
     monkeypatch.setattr(runner, "_continuation_config", lambda _: config)
     monkeypatch.setattr(runner, "_finished_checkpoints", lambda *_: {"11": latest})
-    monkeypatch.setattr(runner, "retained_checkpoints", lambda _: [(latest, 6, 72)])
+    latest.mkdir()
+    (latest / "model.zip").write_bytes(b"synthetic")
+    write_json(latest / "state.json", dict(completed_episodes=6, decisions=72))
+    monkeypatch.setattr("junctionrl.experiments.scoring.retained_checkpoints", lambda _: [(latest, 6, 72)])
     monkeypatch.setattr(runner, "ALGORITHMS", {"ppo": SimpleNamespace(load=lambda *_, **__: object())})
     monkeypatch.setattr(runner, "learned_metrics", lambda *_: current)
 

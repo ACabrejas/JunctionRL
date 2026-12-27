@@ -97,3 +97,8 @@
 
 #studio .vj-method-info{margin:12px 0}
 #studio .vj-method-info[open]{padding:10px 14px;background:#f3f7fa;border-radius:8px}
+#studio .vj-tools label:first-child{flex:1 1 15rem;max-width:24rem}
+#studio .vj-tools select{min-width:0;max-width:100%;white-space:normal}
+#studio .vj-limits span{white-space:normal}
+#studio .vj-params .vj-field :is(input,select){min-width:0;max-width:100%}
+#studio .vj-rollout-reset:not([hidden]){margin-top:12px}

@@ -65,7 +65,11 @@ test('journey: research presets and portable definitions open independent drafts
   await openDraft.click();
   await expect(name).toHaveValue(/^Imported /);
   await expect(page).not.toHaveURL(researchUrl);
-  await expect(field(page, 'training.policy_seeds')).toHaveValue('41, 42, 43');
+  await page.getByRole('navigation', { name: 'Designer sections' }).getByRole('button', { name: /Study/ }).click();
+  await expect(field(page, 'seedPolicy.mode')).toHaveValue('explicit');
+  await expect(page.locator('#d-seed-preview')).toContainText('3 learners');
+  await page.getByRole('button', { name: /Review study/ }).click();
+  await expect(page.locator('#seedMatrix')).toContainText(/41, 42, 43/);
   await assertNoExecution();
 });
 
@@ -89,19 +93,19 @@ test('journey: create, correct, save, reopen and confirm a named study', limit, 
   await studyTab.click();
   const alternative = field(page, 'comparison.values');
   await alternative.fill('6');
-  const invalidSplit = field(page, 'validation.traffic_seeds');
-  await expect(invalidSplit).toHaveValue('23');
-  await invalidSplit.fill('101');
+  const invalidSplit = field(page, 'seedPolicy.validation');
+  await expect(invalidSplit).toHaveValue('1');
+  await invalidSplit.fill('0');
   await expect(invalidSplit).toHaveAttribute('aria-invalid', 'true');
-  await expect(invalidSplit).toHaveAccessibleDescription(/101.*training/i);
-  const issue = page.locator('#d-validation').getByRole('button', { name: /101.*training/i });
+  await expect(invalidSplit).toHaveAccessibleDescription(/positive|whole number|at least 1|1 or more/i);
+  const issue = page.locator('#d-validation').getByRole('button', { name: /positive|whole number|at least 1|1 or more/i });
   await expect(issue).toBeVisible();
   await page.getByRole('button', { name: /Review study/ }).press('Enter');
   await expect(page.locator('#d-validation')).toBeFocused();
   await expect(page).toHaveURL(originalUrl);
   await issue.press('Enter');
   await expect(invalidSplit).toBeFocused();
-  await invalidSplit.fill('23');
+  await invalidSplit.fill('1');
   await expect(invalidSplit).not.toHaveAttribute('aria-invalid', 'true');
   await expect(issue).toHaveCount(0);
   const matrix = page.locator('#matrix');
@@ -261,5 +265,126 @@ test('results retain job and held-out draw across Back and reload', limit, async
   await expect(page.locator('.wb-scope')).toContainText(jobId.slice(0, 12));
   await page.locator('#wb-all-runs').click();
   assert.equal(new URL(page.url()).searchParams.has('job'), false);
+  await assertNoExecution();
+});
+
+test('managed seeds and validation history survive both real offline deployment exports', limit, async t => {
+  const { execFileSync } = require('node:child_process');
+  const { readFile } = require('node:fs/promises');
+  const { pythonEnv } = require('./guiHarness.cjs');
+  const { page, url, assertNoExecution } = await startWorkbench(t);
+  const downloads = [];
+  const sent = [];
+  page.on('download', item => downloads.push(item.suggestedFilename()));
+  // Bypass the harness's POST allowlist for this one loopback endpoint only.
+  await page.route('**/deploy', route => {
+    const request = route.request();
+    assert.equal(request.url(), url + 'deploy');
+    assert.equal(request.method(), 'POST');
+    sent.push(request.postDataJSON());
+    return route.continue();
+  });
+  await page.goto(url + '#designer/new-demo');
+  const study = page.getByRole('navigation', { name: 'Designer sections' }).getByRole('button', { name: /Study/ });
+  await study.click();
+  await expect(field(page, 'seedPolicy.mode')).toHaveValue('automatic');
+  await field(page, 'seedPolicy.learners').fill('2');
+  await field(page, 'seedPolicy.validation').fill('2');
+  await field(page, 'training.episodes').fill('8');
+  await field(page, 'comparison.values').fill('6');
+  await field(page, 'validation.history.mode').selectOption('periodic');
+  const cadence = field(page, 'validation.history.every_episodes');
+  await cadence.fill('4');
+  await page.locator('#studyNext').press('Enter');
+  const openExport = page.locator('#deployPlan');
+  const dialog = page.locator('#deploy-dialog');
+  const link = page.locator('#deploy-download');
+  const inspectZip = String.raw`
+import hashlib, json, sys, zipfile
+import yaml
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    assert archive.testzip() is None
+    config = archive.read('config.yaml')
+    print(json.dumps(dict(files=archive.namelist(), plan=json.loads(archive.read('plan.json')),
+                          config=yaml.safe_load(config), digest=hashlib.sha256(config).hexdigest())))
+`;
+  async function exportVariant(target, interval) {
+    await page.locator('#deploy-target').selectOption(target);
+    await page.locator('#deploy-variant').selectOption('2');
+    const [response] = await Promise.all([
+      page.waitForResponse(item => item.url() === url + 'deploy'),
+      page.locator('#deploy-build').press('Enter'),
+    ]);
+    assert.equal(response.ok(), true, await response.text());
+    const packet = await response.json();
+    const request = response.request().postDataJSON();
+    assert.deepEqual(Object.keys(request).sort(), ['definition', 'target', 'variant']);
+    assert.equal(request.target, target);
+    assert.equal(request.variant, 2);
+    const definition = request.definition;
+    assert.equal(definition.seedMode, 'explicit');
+    assert.match(definition.definitionId, /^[a-f0-9]{64}$/);
+    assert.equal(definition.variants.length, 2);
+    for (const { config } of definition.variants) {
+      assert.equal(config.training.episodes, 8);
+      assert.equal(config.training.checkpoint_every_episodes, 2);
+      assert.deepEqual(config.training.policy_seeds, [11, 12]);
+      assert.deepEqual(config.training.traffic_seeds, [101, 102, 103, 104, 105, 106, 107, 108]);
+      assert.deepEqual(config.validation.traffic_seeds, [23, 26]);
+      assert.deepEqual(config.evaluation.traffic_seeds, [24, 25]);
+      assert.deepEqual(config.validation.history, { mode: 'periodic', every_episodes: interval });
+    }
+    assert.deepEqual(definition.variants.map(({ config }) => config.environment.decision_s), [9, 6]);
+    await expect(link).toBeVisible();
+    const [download] = await Promise.all([page.waitForEvent('download'), link.press('Enter')]);
+    assert.equal(download.suggestedFilename(), `junctionrl-${target}-variant-1.zip`);
+    const file = await download.path();
+    const bytes = await readFile(file);
+    assert.equal(bytes.length, packet.bytes);
+    assert.equal(bytes.toString('base64'), packet.archive);
+    const archive = JSON.parse(execFileSync(process.env.PYTHON || 'python', ['-B', '-c', inspectZip, file],
+      { env: pythonEnv(), encoding: 'utf8', windowsHide: true }));
+    assert.deepEqual(archive.files, packet.files);
+    assert.ok(archive.files.includes(target === 'batch' ? 'job.json' : 'job.sbatch'));
+    assert.deepEqual(archive.config, definition.variants[1].config);
+    assert.deepEqual(archive.plan.resolved, archive.config);
+    assert.equal(archive.plan.target, target);
+    assert.equal(archive.plan.workers, 1);
+    assert.equal(archive.plan.input, 'config.yaml');
+    assert.equal(archive.plan.input_sha256, archive.digest);
+    return { definition, digest: archive.digest };
+  }
+  await openExport.click();
+  const slurm = await exportVariant('slurm', 4);
+  const batch = await exportVariant('batch', 4);
+  assert.deepEqual(batch, slurm);
+  const oldBlob = await link.getAttribute('href');
+
+  // Drive the actual editor handlers behind the modal to exercise a stale snapshot.
+  await page.locator('#backDesigner').evaluate(button => button.click());
+  await page.locator('[data-page="2"]').evaluate(button => button.click());
+  await cadence.evaluate(input => {
+    input.value = '2';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(cadence).toHaveValue('2');
+  if (await dialog.isVisible()) {
+    await link.evaluate(anchor => anchor.click());
+    await expect(dialog.locator('.deploy-error')).toContainText('Study changed');
+    await expect(link).toBeHidden();
+    await dialog.locator('#deploy-close').click();
+  }
+  assert.equal(await page.evaluate(href => fetch(href).then(() => true, () => false), oldBlob), false);
+  assert.equal(sent.length, 2);
+  assert.equal(downloads.length, 2);
+
+  await page.locator('#studyNext').press('Enter');
+  await openExport.click();
+  const revised = await exportVariant('batch', 2);
+  assert.notEqual(revised.definition.definitionId, batch.definition.definitionId);
+  assert.notEqual(revised.digest, batch.digest);
+  assert.deepEqual(sent.map(({ target }) => target), ['slurm', 'batch', 'batch']);
+  assert.equal(downloads.length, 3);
+  t.diagnostic(`Both deployment targets verified ${batch.digest}; revised history verified ${revised.digest}.`);
   await assertNoExecution();
 });

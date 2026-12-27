@@ -37,7 +37,8 @@ pre{overflow:auto;font-size:12px}summary{cursor:pointer}p{max-width:90ch}#legend
 <p>Each row summarises paired traffic draws for one trained policy. The range is across those draws. Repeated traffic draws do not increase the number of independently trained policies. Loss and waiting stop at the episode boundary.</p>
 <button id="pairs">Paired measurements · CSV</button><button id="saveEval">Save differences · SVG</button></section>
 <section id="validation" hidden><h2>Saved policies on validation traffic</h2>
-<p>Each point averages the same validation traffic seeds at one checkpoint. The horizontal axis gives completed episodes. Use this panel to examine training progress. Reserve held-out traffic for the final comparison.</p>
+<p>Each point averages the same validation traffic seeds at one checkpoint. The horizontal axis gives completed episodes. Supplemental scores are separate. Held-out evaluation uses the final checkpoint.</p>
+<p id="validationCoverage"></p>
 <div class="plot" id="validationPlot"></div><button id="saveValidation">Save validation · SVG</button></section>
 <section><h2>Optimisation diagnostics</h2><p id="missing"></p>
 <p id="reading"></p><label id="diagnosticLabel">Recorded scalar<select id="diagnostic"></select></label><div class="plot" id="diag"></div>
@@ -154,6 +155,11 @@ function render(){
  return [...groups].map(([x,ys])=>[x,avg(ys)]).sort((a,b)=>a[0]-b[0])
  });
  $('validation').hidden=!checkpoints.some(rows=>rows.length);
+ text('validationCoverage',current.filter(p=>p.validation_history).map(p=>{
+ const {completed_episodes:episodes,retained,scores}=p.validation_history;
+ return label(p)+' · Scored '+episodes.length+' of '+retained+' retained checkpoints ('+scores+(scores===1?' score':' scores')+'). '+
+ (episodes.length===1?'Only episode '+episodes[0]+' was scored. A single checkpoint cannot show a trend.':'Scored episodes were '+episodes.join(', ')+'.')
+ }).join(' '));
  if(!$('validation').hidden)plot('validationPlot',checkpoints,name(metric)+' · validation mean','Completed training episodes');
  const k=$('diagnostic').value;
  const notes=[

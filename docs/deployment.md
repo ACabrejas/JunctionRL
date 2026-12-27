@@ -16,7 +16,7 @@ Choose at most one Batch flag per launch. **Simulation** appears in tests with a
 
 ## Prepare a bundle
 
-For offline export, install `junctionrl[deploy]==0.6.2` in the planning environment. The worker checks the exact release recorded in `plan.json`. Install `junctionrl[experiment]==0.6.2` on the worker for CPU training, or `junctionrl[advanced]==0.6.2` when the plan requires `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
+For offline export, install `junctionrl[deploy]==0.6.3` in the planning environment. The worker checks the exact release recorded in `plan.json`. Install `junctionrl[experiment]==0.6.3` on the worker for CPU training, or `junctionrl[advanced]==0.6.3` when the plan requires `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
 
 From a source checkout with the installed commands, prepare separate bundles for the two matched variants.
 
@@ -39,6 +39,14 @@ print(files["plan.json"])
 
 The training route runs one variant serially with one worker. It runs train, validate-checkpoints, evaluate and report in order, with the same `results` directory. The matched examples use learner seeds 11, 12 and 13, training traffic 101 through 106, validation 23 and evaluation 24 and 25. Check these ordered lists in both plans and again in the returned manifests. A common traffic seed across variants is deliberate.
 
+### Review seeds and scoring work
+
+For a Workbench study, export the reviewed variant after resolving seeds. Check the ordered lists in `plan.json` against the review. Matched variants can carry the same full training list even when the shorter variant uses only a prefix. A deliberate repeat set cycles through its list. Keep validation and held-out traffic separate. Preserve explicit seed lists and fixed source windows when moving an existing study.
+
+Saving a model for recovery and scoring it on validation traffic are separate choices. For a training YAML, `validation.history.mode` can be `final`, `periodic` or `all`. If omitted, the checkpoint stage scores every saved model. For periodic history, `validation.history.every_episodes` must be a multiple of `training.checkpoint_every_episodes`. Check the actual saved episode numbers. A rollout can cross several thresholds before one model is saved. Include the final model once. Held-out evaluation still uses the final model.
+
+For example, one learner with 1,500 episodes saved exactly every five episodes retains 300 models. Scoring every 50 episodes on three validation seeds yields 90 model and traffic pairs. Reusing three final validation results leaves 87 additional simulations. Budget time for those simulations, evaluation, reporting and archive publication. Allow storage for **all** retained models and recordings. Shorter validation history does not shrink the checkpoint inventory. Review a fresh gross estimate and approval after changing schedules or seeds.
+
 For a small collection sweep save this as `pair.json`.
 
 ```json
@@ -56,7 +64,7 @@ For a small collection sweep save this as `pair.json`.
 junctionrl-deploy --config pair.json --target batch --workers 2 --out review-pair
 ```
 
-JSON sweeps use the core sweep planner, including its count-based seed allocation and explicit evaluation dependencies. Only the output root changes to `results`. Use 1 to 8 workers on a single machine. The exporter bounds expanded seed requests at 100,000 per bundle. Compare actual seed allocations when splitting studies. Independent sweeps must never share a writable root.
+JSON sweeps use the core sweep planner, including its count-based seed allocation and explicit evaluation dependencies. Only the output root changes to `results`. For a sweep training task, set `config.validation.history` explicitly to request checkpoint scoring. Training and resume must finish that scoring before the task succeeds. Older sweeps without this field keep their original final validation only. Use 1 to 8 workers on a single machine. The exporter bounds expanded seed requests at 100,000 per bundle. Compare actual seed allocations when splitting studies. Independent sweeps must never share a writable root.
 
 ## Review before running
 
@@ -190,13 +198,15 @@ Keep one journal per logical job on a local disk. A second operator can read a j
 
 ### Check the downloaded results before cleanup
 
-A complete report can still be missing the model required to reproduce it. The operator checks that each learner has a checkpoint pointer, model and state. If you requested training recordings, it also checks for the expected recording files. For a sweep, the operator checks the plan, task receipts, collection episodes and evaluation reports. For a single training job it checks the validation files and report checksums, compares the manifest with the reviewed configuration and checks the held-out learners, reference controllers, traffic seed order and scheduled demand.
+A complete report can still be missing the model required to reproduce it. The operator checks each learner’s checkpoint pointer and requires a model and state for every retained checkpoint. When a state records `model_sha256`, verification hashes the archived model bytes without loading the model. Older states can lack this digest. A matching hash cannot establish that the source is trustworthy. If you requested training recordings, it also checks for the expected recording files. For a sweep, the operator checks the plan, task receipts, collection episodes and evaluation reports. For a single training job it checks the validation files and report checksums, compares the manifest with the reviewed configuration and checks the held-out learners, reference controllers, traffic seed order and scheduled demand.
 
 After verification, reopen the receipt and match the bucket, attempt, `archive`, `archive_generation` and `archive_sha256`. The generation is a decimal string. Keep every digit. An absent or null generation means unknown for older receipts or unversioned test transports. A digest alone cannot identify which object version supplied the bytes. Once a generation is recorded, retrieving a different object or generation for that attempt is blocked.
 
 The operator requires a known object size and generation before downloading. It checks free space, pins that generation and verifies the received length. It accepts up to 1 GB compressed and 4 GB expanded per archive, with at most 100,000 members and 64 MiB of parsed result metadata. The expanded limit includes tar headers and padding. Plan space for the archive and the evidence you intend to open. Track the total across jobs separately. If a job will exceed these limits, split the study before submission or arrange a separate reviewed transfer.
 
 Keep the remote copy until you have checked a trusted local copy. File presence alone cannot establish that an episode is readable or that a model loads. Open the report, run [the report check](reports.md) and [inspect the recorded episodes](collection.md). If you need to reuse a model, check it in a compatible environment with the original package version. Only load models from a source you trust.
+
+For a training archive with explicit validation history, verify `checkpoint-validation.json` against the selected checkpoints and validation seeds. Keep the original archive. Workbench imports evidence without the executable models. Retrospective scoring needs a separate trusted local run with its saved models and explicit approval. Supplemental scores do not replace the approved report.
 
 ### Bound an initial deployment
 

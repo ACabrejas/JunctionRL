@@ -116,6 +116,35 @@ def validate_summary(config, evaluation, output):
     validate_contrasts(evaluation, output)
 
 
+def history_summary(rows, retained):
+    """Describe the original schedule using measured positions after rollout rounding."""
+    return {
+        "source": "checkpoint-validation.json",
+        "retained": retained,
+        "completed_episodes": sorted({row["completed_episodes"] for row in rows}),
+        "scores": len(rows),
+    }
+
+
+def validate_history_summary(report, rows, retained=None):
+    """Portable reports can verify scored positions but lack the retained model inventory."""
+    by_seed = {}
+    for row in rows:
+        by_seed.setdefault(row["policy_seed"], []).append(row)
+    for policy in report["policies"]:
+        history = policy.get("validation_history")
+        seed = policy["policy_seed"]
+        count = history.get("retained") if isinstance(history, dict) else None
+        expected = history_summary(by_seed.get(seed, []), count)
+        episodes = expected["completed_episodes"]
+        if (not episodes or type(count) is not int or not len(episodes) <= count <= episodes[-1]
+                or (retained is not None and count != len(retained[seed]))
+                or history != expected or type(history["scores"]) is not int
+                or any(type(n) is not int for n in history["completed_episodes"])
+                or type(policy["completed_episodes"]) is not int or policy["completed_episodes"] != episodes[-1]):
+            raise ValueError("Reported validation history disagrees with checkpoint measurements")
+
+
 def report(run):
     with lock_run(run):
         config = manifest(run)["config"]
@@ -128,7 +157,8 @@ def report(run):
         from .dashboard import build, read_run
         policies = list(read_run(run))
         summaries = []
-        for policy_seed in config["training"]["policy_seeds"]:
+        for policy in policies:
+            policy_seed = policy["seed"]
             seed = str(policy_seed)
             path, state = latest_checkpoint(policy_directory(run, seed))
             if path is None or path.name != evaluation["checkpoints"][seed]:
@@ -144,6 +174,8 @@ def report(run):
                     baseline: _differences(pairs, seed, baseline) for baseline in pairs[0]["baselines"]
                 },
             })
+            if "validation_history" in policy:
+                summaries[-1]["validation_history"] = policy["validation_history"]
         output = {
             "schema_version": SCHEMA_VERSION,
             "evidence_version": 1,
@@ -226,10 +258,21 @@ def _summary(run, config, policies, output, comparison=()):
     for p in policies:
         summary = summaries[p["seed"]]
         folder = f"policies/{p['seed']}"
-        lines += [f"## Learner {p['seed']}", "",
-                  f"{summary['completed_episodes']} episodes, {summary['decisions']} decisions and "
-                  f"{len(p['checkpoints'])} retained checkpoint validation scores.",
-                  f"[Checkpoint]({folder}/checkpoints/{p['checkpoint']}/model.zip)"]
+        lines += [f"## Learner {p['seed']}", ""]
+        progress = f"{summary['completed_episodes']} episodes, {summary['decisions']} decisions"
+        if history := summary.get("validation_history"):
+            episodes = history["completed_episodes"]
+            unit = "score" if history["scores"] == 1 else "scores"
+            positions = "episodes" if len(episodes) > 1 else "episode"
+            lines.append(f"{progress}. Scheduled validation covered {len(episodes)} of {history['retained']} "
+                         f"retained checkpoints with [{history['scores']} {unit}]({history['source']}) "
+                         f"after training {positions} {', '.join(map(str, episodes))}. "
+                         "Supplemental scores are separate. Held-out evaluation used the final checkpoint.")
+            if len(episodes) == 1:
+                lines.append("A single checkpoint cannot show a trend.")
+        else:
+            lines.append(f"{progress} and {len(p['checkpoints'])} retained checkpoint validation scores.")
+        lines.append(f"[Checkpoint]({folder}/checkpoints/{p['checkpoint']}/model.zip)")
         if (run / folder / "experience").is_dir():
             lines.append(f"[Experience]({folder}/experience/)")
         if p["resources"]:

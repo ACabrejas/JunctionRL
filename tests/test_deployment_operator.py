@@ -82,7 +82,7 @@ class FakeCloud:
                             metrics = {"scheduled": 3, "inserted": 2, "arrived": 1, "routes_sha256": "a" * 64}
                             evaluation = {
                                 "phase": "evaluation",
-                                "checkpoints": dict.fromkeys(learners, "episode-000006-test"),
+                                "checkpoints": dict.fromkeys(learners, "episode-000006-abcd"),
                                 "pairs": [
                                     {"traffic_seed": seed, "policies": dict.fromkeys(learners, metrics),
                                      "baselines": dict.fromkeys(["fixed", "queue"], metrics)}
@@ -110,6 +110,10 @@ class FakeCloud:
                                 for pair in validation["pairs"]
                             ])
                             members["results/validation.json"] = json.dumps(validation).encode()
+                            if "history" in plan["validation"]:
+                                scores.update(history=plan["validation"]["history"], selected_checkpoints={
+                                    seed: [name] for seed, name in evaluation["checkpoints"].items()
+                                })
                             members["results/checkpoint-validation.json"] = json.dumps(scores).encode()
                             report = dict(environment=plan["environment"], algorithm=plan["algorithm"]["name"],
                                           requested_episodes=completed, routes_verified=True,
@@ -122,6 +126,12 @@ class FakeCloud:
                                             base: _differences(evaluation["pairs"], seed, base) for base in ("fixed", "queue")
                                         },
                                     ))
+                            if "history" in plan["validation"]:
+                                report["checkpoint_validation_rows"] = len(scores["pairs"])
+                                for item in report["policies"]:
+                                    item["validation_history"] = dict(
+                                        source="checkpoint-validation.json", retained=1,
+                                        completed_episodes=[completed], scores=len(validation["pairs"]))
                             members["results/report.json"] = json.dumps(report).encode()
                             members["results/report-checksums.json"] = json.dumps({
                                 "schema_version": 1,

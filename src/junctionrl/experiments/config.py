@@ -11,6 +11,7 @@ from ..junctions import JUNCTIONS
 from ..scenarios import SCENARIOS as CROSSROADS
 from ..sumo import MAX_SEED
 from .algorithms import REGISTRY
+from .validation_schedule import normalize_history
 
 
 _SCENARIOS_BY_KIND = {"junction": JUNCTIONS, "single_cross": CROSSROADS, "corridor": CORRIDORS}
@@ -325,6 +326,23 @@ def _algorithm(value, kind):
     return {"name": name, "device": device, "inputs": inputs, "parameters": {**spec.defaults, **parameters}}
 
 
+def traffic_split(config):
+    """Check traffic isolation on saved plans without rewriting their defaults."""
+    phases = ("training", "validation", "evaluation")
+    seeds = {phase: _traffic_seeds(config[phase]["traffic_seeds"], f"{phase}.traffic_seeds") for phase in phases}
+    if sum(map(len, seeds.values())) != len(set().union(*seeds.values())):
+        raise ValueError("Training, validation and evaluation traffic seeds must be disjoint")
+    if config["environment"].get("scenario") == TEMPE_I744:
+        from ..tempe_i744 import WINDOWS
+
+        for phase, split in seeds.items():
+            if any(seed not in WINDOWS or WINDOWS[seed].role != phase for seed in split):
+                allowed = ", ".join(str(seed) for seed, window in WINDOWS.items() if window.role == phase)
+                raise ValueError(f"{phase}.traffic_seeds for Tempe must use its fixed source windows ({allowed})")
+
+    return seeds
+
+
 def normalize(config):
     """Validate a YAML document and fill defaults before writing the manifest."""
     sections = {"environment", "algorithm", "training", "validation", "evaluation"}
@@ -339,20 +357,11 @@ def normalize(config):
     if type(tensorboard) is not bool:
         raise ValueError("training.tensorboard must be true or false")
 
-    phases = ("training", "validation", "evaluation")
-    _mapping(config["validation"], "validation", allowed={"traffic_seeds"}, required={"traffic_seeds"})
+    validation = _mapping(config["validation"], "validation", allowed={"traffic_seeds", "history"},
+                          required={"traffic_seeds"})
     evaluation = _mapping(config["evaluation"], "evaluation", required={"traffic_seeds"},
                           allowed={"traffic_seeds", "reference_controllers", "detector_dropout"})
-    seeds = {phase: _traffic_seeds(config[phase]["traffic_seeds"], f"{phase}.traffic_seeds") for phase in phases}
-    if sum(map(len, seeds.values())) != len(set().union(*seeds.values())):
-        raise ValueError("Training, validation and evaluation traffic seeds must be disjoint")
-    if environment["scenario"] == TEMPE_I744:
-        from ..tempe_i744 import WINDOWS
-
-        for phase, split in seeds.items():
-            if any(seed not in WINDOWS or WINDOWS[seed].role != phase for seed in split):
-                allowed = ", ".join(str(seed) for seed, window in WINDOWS.items() if window.role == phase)
-                raise ValueError(f"{phase}.traffic_seeds for Tempe must use its fixed source windows ({allowed})")
+    seeds = traffic_split(config)
 
     normalized = {
         "environment": environment, "algorithm": _algorithm(config["algorithm"], environment["kind"]),
@@ -368,6 +377,8 @@ def normalize(config):
         "validation": {"traffic_seeds": seeds["validation"]},
         "evaluation": {"traffic_seeds": seeds["evaluation"]},
     }
+    if "history" in validation:
+        normalized["validation"]["history"] = normalize_history(normalized["training"], validation["history"])
     if "reference_controllers" in evaluation:
         from ..reference_control import normalize_reference_controllers
 

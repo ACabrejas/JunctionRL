@@ -2,7 +2,7 @@
 
 Run the examples from the project checkout after completing [installation](install.md). A wheel installation exposes the same commands and Python APIs. The files under `examples` come with the source archive. Give each new configuration a fresh output directory so that its checkpoints, manifests and measurements stay together.
 
-Use this JunctionRL 0.6.2 reference to compare the Workbench and CLI, inspect a saved experiment and connect a Python controller.
+Use this JunctionRL 0.6.3 reference to compare the Workbench and CLI, inspect a saved experiment and connect a Python controller.
 
 ## Command index
 
@@ -19,7 +19,9 @@ Every command accepts `--help` to display its exact option names, defaults and p
 | `junctionrl algorithms` | No arguments | JSON listing registered online providers, defaults, parameter names and supported environments |
 | `junctionrl train` | `--config FILE`, optional `--run RUN` and `--workers N` | Resolved `manifest.json`, per-policy directories and `validation.json` |
 | `junctionrl resume` | `--run RUN`, optional `--workers N` | Continues training from the last committed checkpoint in each policy directory |
-| `junctionrl validate-checkpoints` | `--run RUN`, optional `--refresh-final-validation` | Per-checkpoint validation scores written to `checkpoint-validation.json` |
+| `junctionrl validate-checkpoints` | `--run RUN`, optional `--refresh-final-validation` | Per-checkpoint validation scores written to `checkpoint-validation.json` following `validation.history` (`final`, `periodic`, or `all`, reusing verified final scores) |
+| `junctionrl score-checkpoints` | `--run RUN --policy-seed SEED` plus one of `--latest`, `--episodes E ...`, or `--range START END [--stride N]`; add `--approve REQUEST_ID --trust-models` to run | Previews by default; explicit local execution scores additional retained checkpoints into `supplemental/<requestId>/scores.json` |
+| `junctionrl score-progress` | `--run RUN`, optional `--request-id REQUEST_ID` | Prints scheduled (`validation-progress.json`) or supplemental checkpoint-scoring progress |
 | `junctionrl evaluate` | `--run RUN` | Matched final-policy and reference baseline observations in `evaluation.json` |
 | `junctionrl report` | `--run RUN` | `summary.md`, `report.json`, `report.csv`, offline `report.html` and optional SVG figures |
 | `junctionrl collect` | `--config FILE --run DATA`, optional `--checkpoint-run RUN`, `--policy-seed` and `--checkpoint` | Recorded complete episode blocks and integrity summary |
@@ -51,7 +53,18 @@ Compare the CLI's `config` and `exposure` with the same Workbench variant in ord
 
 Workbench applies additional learner checks. For example, with PPO advantage normalisation enabled, it rejects `n_steps: 1` or `batch_size: 1`. The YAML normaliser can accept these values. Use at least two for both settings in this mode. If the batch exceeds the rollout, inspect `exposure.learning.effective_batch_size` and `exposure.warnings` before proceeding.
 
-For preset overrides, nested mappings merge and lists replace the entire list. Switching algorithms clears the old algorithm parameters first. Changing episode count alone preserves the preset's traffic seeds, recording limit and checkpoint interval. Review [the long-run example](experiments-runner.md#check-a-long-five-leg-ppo-run-before-starting) before scaling a demo.
+For preset overrides, nested mappings merge and lists replace the entire list. Switching algorithms clears the old algorithm parameters first. Changing episode count alone in standalone YAML or when `seedPolicy` is omitted preserves the explicit seed lists, recording limit and checkpoint interval (by contrast, new Workbench drafts default to automatic managed seeds via **Vary traffic**). To preview managed seeds from Python without launching a job:
+
+```python
+from junctionrl import study
+
+request = study.discover()["exampleRequest"]
+request["seedPolicy"] = {"mode": "automatic"}  # optional: learners, validation, evaluation counts
+# Or repeat a fixed set: request["seedPolicy"] = {"mode": "repeat", "repeat_every": 10}
+preview = study.preview("my-study", request)
+```
+
+Review [the long-run example](experiments-runner.md#check-a-long-five-leg-ppo-run-before-starting) before scaling a demo.
 
 Local Workbench jobs use CPU and process variants in sequence. The runner defaults to one worker. `--workers N` on `train` or `resume` schedules independent policy seeds concurrently, up to the learner count. The request must fit the logical CPUs available to the process. More than one effective worker requires `algorithm.device: cpu`. A single learner still has one simulator. Worker count is a separate execution option, so specify it again for CLI recovery.
 
@@ -86,7 +99,10 @@ When you build a custom controller, write an analysis script or integrate an ext
 | `experiments.algorithms` | `REGISTRY`, `register` | Register a trusted SB3-compatible provider before normalising a config or loading a run |
 | `experiments.presets` | `list_presets`, `get_preset`, `dump_config` | Inspect preset descriptions, resolve nested overrides and export YAML |
 | `experiments.config` | `load_config` | Parse a YAML file and return a normalised, JSON-compatible configuration dictionary |
-| `experiments.exposure` | `exposure(config)` | Calculate the CLI preview from a normalised configuration |
+| `experiments.exposure` | `exposure(config)`, `validation_schedule_page(config, offset=0, limit=100)` | Calculate the CLI/Workbench preview (including validation schedule workload and warnings) and paginate actual validation episode positions on demand |
+| `experiments.seeds` | `resolve_seeds` | Deterministically expands automatic or repeating `seedPolicy` schedules into matched ordered seed lists before normalisation |
+| `experiments.validation_schedule` | `selected_indices` | Maps actual retained checkpoint counts and `validation.history` (`final`, `periodic`, `all`) to zero-based checkpoint indices |
+| `experiments.scoring` | `preview_scores`, `score_checkpoints`, `preview_validation`, `score_progress`, `read_scores` | Previews, runs (with explicit approval and `trust=True`), tracks, and verifies scheduled or supplemental checkpoint scoring |
 | `experiments.runner` | `train`, `resume`, `validate_checkpoints`, `evaluate` | Create, continue, score checkpoints on validation traffic and evaluate a run directory |
 | `experiments.reporting` | `report` | Check that `evaluation.json` matches the latest checkpoints before writing paired reports and figures |
 

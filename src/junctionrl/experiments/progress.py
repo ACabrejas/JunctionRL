@@ -1,6 +1,7 @@
 """Attempt-scoped training observations for the local Workbench."""
 
 from datetime import datetime, timezone
+from math import isfinite
 import os
 import re
 from time import monotonic
@@ -21,6 +22,9 @@ class TrainingProgress:
         self.initial_decisions = self.committed_decisions
         self.started = monotonic()
         self.next_write = None
+        self.latest = None
+        if checkpoint and checkpoint.get("episodes"):
+            self.latest = checkpoint["episodes"][-1]
 
     @classmethod
     def for_local_attempt(cls, directory, seed, requested_episodes, checkpoint):
@@ -48,6 +52,12 @@ class TrainingProgress:
             attemptDecisionsPerSecond=(max(0, decisions - self.initial_decisions) / (now - self.started)
                                        if now - self.started >= 1 else None),
         )
+        if self.latest:
+            metrics = self.latest.get("traffic_metrics", {})
+            for key, value in (("meanQueueVehicles", metrics.get("mean_queue_vehicles")),
+                               ("episodeReturn", self.latest.get("return"))):
+                if type(value) in (float, int) and isfinite(value):
+                    row[key] = value
         try:
             write_json(self.path, row)
         except OSError:

@@ -227,16 +227,18 @@
       download(png,name+'.png');
     }finally{URL.revokeObjectURL(url)}
   }
-  window.renderCurves=function(container,runs){
+  window.renderCurves=function(container,runs,{supplementalRequest}={}){
     if(!runs.length){container.textContent='Choose runs to inspect their curves.';return}
     const checks=runs.map(rewardChecks);
     const names=labels(runs),shown=new Set(runs.map((_,i)=>i));
-    let phase='training',metric='vehicle_time_loss_s',linked='',smooth=1,pinned=null;
+    const cardTitle=supplementalRequest?'Supplemental checkpoint scores':'Learning curves';
+    let phase=supplementalRequest?'validation':'training',metric='vehicle_time_loss_s',linked='',smooth=1,pinned=null;
     let lines,companion,xs,view,notes,geometry,drag,cursor=0;
-    container.innerHTML=`<section class="box cr-card" aria-label="Learning curves">
+    const evidencePhase=()=>supplementalRequest?'supplemental':phase;
+    container.innerHTML=`<section class="box cr-card" aria-label="${cardTitle}">
       <div class="cr-head">
-        <h2>Learning curves ${help('Each line follows one learner. Training uses the policy as it learned. Validation scores a saved checkpoint. Hover or use the arrow keys to read a point. Select a point to open its evidence. Link a second metric to compare two outcomes on the same episode axis.')}</h2>
-        <div class="cr-phase" role="group" aria-label="Measurement phase"><button data-phase="training">Training</button><button data-phase="validation">Validation</button></div>
+        <h2>${cardTitle} ${help(supplementalRequest?'Each point is a mean across the original validation traffic draws for one saved checkpoint. Hover or use the arrow keys to read a point.':'Each line follows one learner. Training uses the policy as it learned. Validation scores a saved checkpoint. Hover or use the arrow keys to read a point. Select a point to open its evidence. Link a second metric to compare two outcomes on the same episode axis.')}</h2>
+        ${supplementalRequest?'':'<div class="cr-phase" role="group" aria-label="Measurement phase"><button data-phase="training">Training</button><button data-phase="validation">Validation</button></div>'}
         <div class="cr-tools">
           <select aria-label="Learning curve metric" class="cr-metric"></select>
           <select class="cr-linked" aria-label="Link a second metric"></select>
@@ -321,10 +323,14 @@
       if(phase==='training')checks.forEach((list,i)=>{
         if(list.size)notes.push(names[i]+' · Higher return with greater time loss on repeated traffic. Inspect episode '+[...list.keys()].slice(0,3).join(', ')+'.');
       });
+      if(phase==='validation'&&!supplementalRequest)lines.forEach((line,i)=>{
+        const description=validationHistory(runs[i],line.points.length);
+        if(description)notes.push(names[i]+' · '+description);
+      });
       for(const [key,sets] of displayed()){
         const absent=[],partial=[];
         sets.forEach((l,i)=>{if(!l.points.length)absent.push(names[i]);else if(l.bad)partial.push(names[i]+(l.gaps.length?' (episode '+l.gaps.join(', ')+(l.bad>l.gaps.length?' and more':'')+')':''))});
-        if(absent.length)notes.push('No usable '+phase+' '+metrics[key]+' values for '+absent.join(', ')+'.');
+        if(absent.length)notes.push('No usable '+evidencePhase()+' '+metrics[key]+' values for '+absent.join(', ')+'.');
         if(partial.length)notes.push('Incomplete or duplicate '+metrics[key]+' records left gaps for '+partial.join(', ')+'.');
       }
       find('.cr-notes').textContent=notes.join(' ');
@@ -365,7 +371,7 @@
       }
       if(end!==start)ticks.push(end);
       let reduced=false;
-      const phaseTitle=phase==='validation'?'Checkpoint validation · mean across traffic draws':'Training · '+(selected()?'Trailing '+smooth+'-episode mean with raw observations':'Raw observations');
+      const phaseTitle=phase==='validation'?(supplementalRequest?'Supplemental scoring':'Checkpoint validation')+' · mean across traffic draws':'Training · '+(selected()?'Trailing '+smooth+'-episode mean with raw observations':'Raw observations');
       const bandHeight=(bottom-top-(linked?50:0))/bands.length;
       const content=bands.map(({key,domain,data,raw},j)=>{
         const y0=top+j*(bandHeight+50),y1=y0+bandHeight;
@@ -392,11 +398,11 @@
       }).join(''):'';
       const advisories=exporting?['Episodes within a learner share training history. Traffic draws do not represent independent training runs.',...notes,...(overlap?[overlap]:[]),...(reduced?['Display reduced to local extrema.']:[])].flatMap(s=>s.match(/.{1,135}(?:\s+|$)|.{1,135}/g)||[]):[];
       const total=height+(exporting?50+visible.length*24+18*advisories.length:0);
-      const metadata=exporting?esc(JSON.stringify({phase,metric,linked,metrics:bands.map(({key})=>({key,label:metrics[key],direction:direction(key)})),pinned,episodes:[start,end],smoothing:phase==='validation'?1:smooth,
+      const metadata=exporting?esc(JSON.stringify({phase:evidencePhase(),requestId:supplementalRequest,metric,linked,metrics:bands.map(({key})=>({key,label:metrics[key],direction:direction(key)})),pinned,episodes:[start,end],smoothing:phase==='validation'?1:smooth,
         runs:visible.map(i=>({name:runs[i].name,source:runs[i].source,learner:runs[i].learner,environment:environment(runs[i]),traffic:runs[i].config?.[phase]?.traffic_seeds})),notes,overlap,reduced,coverage:bands.map(({key,data})=>({key,observations:data.map(d=>d.length)}))})):'';
       const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}" viewBox="0 0 ${width} ${total}" font-family="Segoe UI,Arial,sans-serif" role="img" aria-label="${phaseTitle}, ${metrics[metric]}">
         <metadata>${metadata}</metadata><rect width="100%" height="100%" fill="white"/>
-        ${exporting?text(20,32,'JunctionRL  /  '+phaseTitle,'start',18,true)+text(20,55,'Descriptive curves · one line per learner · episodes '+start+'–'+end,'start',13):''}
+        ${exporting?text(20,32,'JunctionRL  /  '+phaseTitle,'start',18,true)+text(20,55,'Descriptive curves · one line per learner · episodes '+start+'–'+end,'start',13)+(supplementalRequest?text(20,76,'Supplemental request '+supplementalRequest,'start',13):''):''}
         ${content}
         ${ticks.map(t=>text(x(t),bottom+20,number(t),'middle')).join('')}
         ${text((left+right)/2,bottom+43,'Training episode','middle',12,true)}
@@ -423,7 +429,7 @@
         const p=l[i].byEpisode.get(pinned);
         return p?number(p.raw)+(selected()?' (mean '+number(p.value)+')':''):'—';
       };
-      panel.innerHTML=`<div class="cr-pin-bar"><strong>${training?'Training episode':'Validation after episode'} ${pinned}</strong><button data-action="unpin">Clear selection</button></div>
+      panel.innerHTML=`<div class="cr-pin-bar"><strong>${training?'Training episode':supplementalRequest?'Supplemental score after episode':'Validation after episode'} ${pinned}</strong><button data-action="unpin">Clear selection</button></div>
         <div class="cr-pin-grid"><div class="cr-pin-row cr-pin-head"><span>Learner</span>${displayed().map(([key])=>'<span>'+metrics[key]+'</span>').join('')}<span>${training?'Recording':'Validation draws'}</span></div>
         ${available().map(i=>{
           const p=lines[i].byEpisode.get(pinned),reason=episodeState(runs[i],pinned,p);
@@ -468,16 +474,19 @@
     }
     function csv(){
       const rows=[['source','learner','policy_seed','phase','episode','traffic_seeds','validation_checkpoint','metric','unit_label','preference','raw','plotted','window_size','observations_used','range_start','range_end','selected_episode','visible_points','first_window_episode','warnings',...serviceFields]];
+      if(supplementalRequest)rows[0].push('supplemental_request');
       for(const i of available()){
         const r=runs[i];
         for(const [key,data] of displayed()){
           const points=clipped(data[i]);
           for(const p of points){
-            rows.push([r.source,names[i],r.learner?.seed,phase,p.episode,phase==='validation'?seeds(r).join(' '):p.seed,p.checkpoint,key,metrics[key],direction(key),p.raw,p.value,selected()?smooth:1,p.count,xs[view[0]],xs[view[1]],pinned,points.length,p.episode-p.count+1,notes.concat(phase==='training'?checks[i].get(p.episode)||'':'').join(' ').trim(),...serviceFields.map((_,j)=>p.service[j])]);
+            const row=[r.source,names[i],r.learner?.seed,evidencePhase(),p.episode,phase==='validation'?seeds(r).join(' '):p.seed,p.checkpoint,key,metrics[key],direction(key),p.raw,p.value,selected()?smooth:1,p.count,xs[view[0]],xs[view[1]],pinned,points.length,p.episode-p.count+1,notes.concat(phase==='training'?checks[i].get(p.episode)||'':'').join(' ').trim(),...serviceFields.map((_,j)=>p.service[j])];
+            if(supplementalRequest)row.push(supplementalRequest);
+            rows.push(row);
           }
         }
       }
-      download(new Blob([rows.map(row=>row.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),'junctionrl-'+phase+'-'+metric+'.csv');
+      download(new Blob([rows.map(row=>row.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),'junctionrl-'+evidencePhase()+'-'+metric+'.csv');
     }
     function pin(){
       if(!geometry)return;
@@ -517,11 +526,11 @@
       const count=view[1]-view[0]+1;
       action('in').disabled=count<=2;
       action('latest').hidden=action('first').hidden=xs.length<=100;
-      action('recover').hidden=!!count||phase==='training';
+      action('recover').hidden=!!count||phase==='training'||!!supplementalRequest;
       find('.cr-reading div').textContent=count?
         'Episodes '+number(xs[view[0]])+'–'+number(xs[view[1]])+' · '+number(count)+' of '+number(xs.length)+
-        (phase==='training'?' training episodes':' validation checkpoints')+' · '+available().length+' visible of '+runs.length+' learners':
-        'No usable '+phase+' observations. Try a different metric or check the run reports.';
+        (phase==='training'?' training episodes':supplementalRequest?' supplemented checkpoints':' validation checkpoints')+' · '+available().length+' visible of '+runs.length+' learners':
+        'No usable '+evidencePhase()+' observations. Try a different metric or check the run reports.';
       action('out').disabled=action('reset').disabled=count===xs.length;
       const full=document.fullscreenElement===card;
       action('full').textContent=full?'Exit fullscreen':'Fullscreen';
@@ -541,7 +550,7 @@
       find('.cr-spread summary').textContent=phase==='training'?'Distribution across episodes':'Distribution across checkpoints';
       paintSummary();paintSpread();paintPin();
       find('.cr-jump-tip').textContent=phase==='training'?'Click a point or press Enter to inspect recorded decisions.':'Select a point to read the checkpoint values.';
-      const note=phase==='validation'?'Each point is a checkpoint mean across recorded validation draws. Held-out results are shown separately.':smooth>1?'Faint lines show raw data. Mean uses up to '+smooth+' consecutive episodes.':'Each point represents one training episode.';
+      const note=supplementalRequest?'Each point is a checkpoint mean from this supplemental request.':phase==='validation'?'Each point is a checkpoint mean across recorded validation draws. Held-out results are shown separately.':smooth>1?'Faint lines show raw data. Mean uses up to '+smooth+' consecutive episodes.':'Each point represents one training episode.';
       find('.cr-caption').textContent=note+' '+(geometry?.reduced?'Local extrema shown. ':'')+'Set an episode range or drag to zoom. Use arrows for one point, Page Up or Page Down for 10% of the range, Home or End for endpoints.';
       updateRange();
       plot.removeAttribute('aria-valuetext');
@@ -667,7 +676,7 @@
       try{
         find('.cr-feedback').textContent='';
         const figure=chart(1200,560,true);
-        await saveFigure(figure.svg,format,'junctionrl-'+phase+'-'+metric);
+        await saveFigure(figure.svg,format,'junctionrl-'+evidencePhase()+'-'+metric);
       }catch{find('.cr-feedback').textContent='Export unavailable. Try the other format.'}
     };
     card.querySelectorAll('[data-phase]').forEach(b=>b.onclick=()=>{phase=b.dataset.phase;pinned=null;refresh();change()});

@@ -72,6 +72,11 @@ async function fixture(t){
       calls.push([p,body]);
       if(p==='/submit'&&data.expired)return route.fulfill({status:400,json:{error:'Confirmation expired or settings changed.'}});
       if(p==='/submit'&&data.lostReply)return route.abort();
+      if(p==='/recover-preview')return send(data.validationRetry);
+      if(p==='/recover'&&data.lostRecovery){
+        Object.assign(job,data.lostRecovery);
+        return route.abort();
+      }
       if(p==='/cancel'||p==='/recover'||p==='/submit')return send({id});
       if(p==='/prepare')return send({jobId:id,definitionId,workers:2,effectiveLearnerWorkers:2,
         ready:data.ready,output:'local/results',yaml:['algorithm: ppo','algorithm: ppo'],
@@ -917,4 +922,90 @@ test('Waiting before the first save and independent log scroll through polling',
   assert.match(await q('#jobLog').innerText(),/No errors/);
   await q('[data-stream=stdout]').click();
   assert.match(await q('#jobLog').innerText(),/One more line/);
+});
+
+test('Scheduled scoring shows receipt counts, history omissions and the same attempt after reconnect',async t=>{
+  const {page,q,data,job,calls,show,refresh}=await fixture(t);
+  Object.assign(job.progressInfo.learners[0].live,{meanQueueVehicles:36.8,episodeReturn:-91.2});
+  Object.assign(job.progressInfo.learners[0].committed,{meanQueueVehicles:42,episodeReturn:-116});
+  await show();
+  assert.match(await q('#jobLearners').innerText(),/Mean queue 36\.8 vehicles · Return -91\.2/);
+  assert.match(await q('#jobLearners').innerText(),/Mean queue 42 vehicles · Return -116/);
+  job.stage=job.progressInfo.stage='validate-checkpoints';
+  const progress={state:'running',requestId:'scheduled',attemptId,policySeed:22,checkpointEpisode:20,
+    trafficSeed:41,completed:12,total:30,reused:3,updatedAt,etaSeconds:120};
+  job.checkpointScoring={attemptId,variant:1,historyMode:'periodic',progress};
+  await refresh();
+  await q('#jobScoringProgress').getByText('12 of 30 draws complete').waitFor();
+  assert.match(await q('#jobScoringProgress').innerText(),/3 verified reuse/);
+  assert.match(await q('#jobScoringProgress').innerText(),/Learner 22 · episode 20 · validation seed 41/);
+  assert.match(await q('#jobScoringProgress').innerText(),/Current draw/);
+  await q('#jobScoringLog').click();
+  assert.equal(await q('#jobLog:focus').count(),1);
+  data.offline=true;
+  await q('#jobsRefresh').click();
+  await page.getByRole('button',{name:'Reconnect',exact:true}).waitFor();
+  assert.ok(await q('#jobCancel').isDisabled());
+  assert.match(await q('#jobScoringProgress').innerText(),/12 of 30 draws complete/);
+  data.offline=false;
+  job.checkpointScoring.historyMode='final';
+  Object.assign(progress,{attemptId:'f'.repeat(32),state:'pairs_complete',completed:2,reused:2,total:2});
+  await refresh();
+  await q('#jobScoringProgress').getByText('2 of 2 draws complete').waitFor();
+  assert.match(await q('#jobScoringProgress').innerText(),/Intermediate checkpoint scoring is skipped/);
+  assert.match(await q('#jobScoringProgress').innerText(),/awaiting publication/);
+  assert.doesNotMatch(await q('#jobScoringProgress').innerText(),/Current draw|Estimated remaining/);
+  assert.equal(new URL(page.url()).searchParams.get('monitor'),id);
+  assert.deepEqual(calls,[]);
+  job.stage=job.progressInfo.stage='evaluate';
+  progress.state='completed';
+  await refresh();
+  await page.getByText('Checkpoint validation output was published.').waitFor();
+  for(const width of [1440,1280,1024,390,320]){
+    await page.setViewportSize({width,height:900});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    const peerPadding=await q('.job-sidebar,.job-detail>.box').evaluateAll(panels=>
+      panels.map(panel=>getComputedStyle(panel).paddingInlineStart));
+    assert.equal(new Set(peerPadding).size,1);
+  }
+});
+
+test('Scoring recovery reviews verified remaining draws, rejects stale reviews and reconciles lost replies',async t=>{
+  const {q,data,job,calls,show}=await fixture(t);
+  Object.assign(job,{stage:'validate-checkpoints',state:'failed',message:'validate-checkpoints exited with 1.'});
+  job.checkpointScoring={attemptId,variant:1,historyMode:'periodic',progress:null};
+  data.logs.stderr='[time] Attempt 2 / variant 1 / validate-checkpoints\njunctionrl: error: A validation draw stopped.';
+  const review={jobId:id,attemptId,variant:1,total:30,completed:12,reused:12,remaining:18,ready:true,reasons:[]};
+  data.validationRetry={...review,ready:false,reasons:['Saved model missing or incompatible.']};
+  await show();
+  assert.match(await q('#jobScoringProgress').innerText(),/No saved scoring progress/);
+  assert.match(await q('#jobFailure').innerText(),/A validation draw stopped/);
+  await q('#jobRecover').click();
+  await q('#jobAction .job-error:not(:empty)').waitFor();
+  assert.match(await q('#jobAction').innerText(),/Saved model missing or incompatible/);
+  assert.match(await q('#jobAction').innerText(),/Score saved checkpoints/);
+  assert.ok(await q('#confirmJobAction').isDisabled());
+  await q('#dismissRun').click();
+
+  data.validationRetry=review;
+  await q('#jobRecover').click();
+  await q('#confirmJobAction:enabled').waitFor();
+  assert.match(await q('#jobScoreRetry').innerText(),/Draws remaining\s+18/);
+  data.validationRetry={...review,completed:13,reused:13,remaining:17};
+  await q('#confirmJobAction').click();
+  await q('#jobAction .job-error:not(:empty)').waitFor();
+  assert.match(await q('#jobAction .job-error').innerText(),/work has changed/);
+  assert.equal(calls.filter(([url])=>url==='/recover').length,0);
+  await q('#dismissRun').click();
+
+  await q('#jobRecover').click();
+  await q('#confirmJobAction:enabled').waitFor();
+  data.lostRecovery={attempt:3,attemptId:'42'.repeat(16),state:'running',message:'Running validate-checkpoints.'};
+  await q('#confirmJobAction').click();
+  await q('#jobAction .job-error:not(:empty)').waitFor();
+  await q('#dismissRun').click();
+  await q('#jobCancel:enabled').waitFor();
+  assert.equal(await q('#jobRecover').isHidden(),true);
+  assert.match(await q('#jobMetrics').innerText(),/Attempt\s+3/);
+  assert.deepEqual(calls.filter(([url])=>url==='/recover'),[['/recover',{jobId:id,attemptId}]]);
 });

@@ -99,6 +99,7 @@ def _commit(server, db, item):
             other = deepcopy(draft["config"])
             other["environment"]["decision_s"] = seconds
             expected.append(other)
+        expected = execution.resolve_draft(expected, draft.get("seedPolicy"))
         _require(execution.canonical(configs) == execution.canonical(expected)
                  and plan["workload"]["workers"] == 1 and all(c["algorithm"]["device"] == "cpu" for c in configs),
                  "Validated study differs from the permitted local comparison.")

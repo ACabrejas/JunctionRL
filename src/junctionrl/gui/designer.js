@@ -16,13 +16,20 @@ window.Designer=(()=>{
     const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
     if(optional&&r.status===404)return null;
     const body=await r.json();
-    if(!r.ok)throw Object.assign(Error(body.error||'Local request failed.'),{status:r.status});
+    if(!r.ok)throw Object.assign(Error(body.error||'Local request failed.'),{status:r.status,path:body.path});
     return body;
   };
   function newDraft(name){
-    return {schema:1,id:crypto.randomUUID(),source:run.source,name,revision:1,config:sourceConfig(),
+    const config=sourceConfig();
+    if(run.template)config.validation.history??={mode:'final'};
+    return {schema:1,id:crypto.randomUUID(),source:run.source,name,revision:1,config,
+      ...(run.template?defaults(config):{}),
       workers:1,comparison:{path:'environment.decision_s',values:[]}};
   }
+  function defaults(config){
+    return config.environment.demand==='tempe_observed'?{}:{seedPolicy:{mode:'automatic'}};
+  }
+  const validationPage=(config,offset)=>post('/validation-page',{config,offset});
   function remember(s=session){
     try{
       const entries=[];
@@ -69,6 +76,17 @@ window.Designer=(()=>{
     const response=await fetch('/drafts/'+encodeURIComponent(source),{cache:'no-store'});
     if(!response.ok)throw Error('Could not read the local drafts.');
     return response.json();
+  }
+  async function savedSeedStudies(){
+    const response=await fetch('/studies',{cache:'no-store'});
+    if(!response.ok)throw Error('Could not read saved studies.');
+    return (await response.json()).sort((a,b)=>String(b.savedAt).localeCompare(String(a.savedAt)));
+  }
+  async function draftForSeeds(study){
+    const library=await draftLibrary(study.source);
+    const draft=library.items.find(item=>item.draft.id===study.id)?.draft;
+    if(draft?.revision!==study.revision)throw Error('The saved draft changed. Open the saved-draft list again to get its current order.');
+    return draft;
   }
   function loadEntries(owner,items,bad=0){
     for(const item of items){
@@ -300,7 +318,13 @@ window.Designer=(()=>{
     $('#resetDraft').onclick=()=>{
       const reference=run.template?'demonstration settings':'source run settings';
       if(!window.confirm('Replace this draft with the '+reference+'? Undo is available.'))return;
-      mutate(()=>{Object.assign(d,{config:sourceConfig(),comparison:{path:'environment.decision_s',values:[]},workers:1});e.origin=null},'reset');
+      mutate(()=>{
+        delete d.seedPolicy;
+        const config=sourceConfig();
+        if(run.template)config.validation.history??={mode:'final'};
+        Object.assign(d,{config,comparison:{path:'environment.decision_s',values:[]},workers:1},run.template?defaults(config):{});
+        e.origin=null;
+      },'reset');
       draw();notify('Restored '+reference+'. Undo is available.');
       $('#undoDraft').focus({preventScroll:true});
     };
@@ -334,13 +358,18 @@ window.Designer=(()=>{
       mutate(()=>{
         for(const [path,value] of Object.entries(changes)){
           const parts=path.split('.'),field=parts.pop();
-          const root=['workers','comparison'].includes(path.split('.')[0])?d:d.config;
+          const root=['workers','comparison','seedPolicy'].includes(parts[0]??field)?d:d.config;
           const parent=parts.reduce((o,k)=>o[k],root);
           if(value===undefined)delete parent[field];else parent[field]=clone(value);
         }
       },Object.keys(changes).join('|'));
     };
     const api={draft:d,config:d.config,run,caps:session.caps,update,requestReview,change:(k,v)=>update({[k]:v}),
+      checked:()=>e.lastCheck?.stamp===fingerprint(d)?e.lastCheck.result:null,
+      savedSeedStudies,draftForSeeds,
+      checkSeeds:(draft,signal)=>validate(draft,signal,{seedsOnly:true}),
+      applySeeds:changes=>{e.lastField=null;update(changes)},
+      validationPage,
       getRecording:()=>e.recording,
       keepRecording:settings=>{e.recording=clone(settings);remember()},
       restoreEvaluation:field=>e.evaluationSettings?.get(d.config.environment.scenario)?.get(field),
@@ -357,7 +386,7 @@ window.Designer=(()=>{
       const step=session.page;
       if(step<2){
         panel.insertAdjacentHTML('beforeend',`<div class="d-next"><span>${step===0?
-          'Next, choose how the signals learn from traffic.':'Next, set traffic seeds, alternatives and recording.'}</span>
+          'Next, choose how the signals learn from traffic.':'Next, set the experiment size, alternatives and recording.'}</span>
           <button type="button" class="primary">Continue to ${pages[step+1]} →</button></div>`);
         panel.querySelector('.d-next button').onclick=()=>page(step+1,true);
       }
@@ -591,31 +620,20 @@ window.Designer=(()=>{
       return {path:'training.recording.byte_limit',message:'Enter a cap from 65,536 to 100,000,000,000 bytes or leave it blank.'};
     return issue;
   }
-  async function validate(d,signal){
+  async function validate(d,signal,{seedsOnly=false}={}){
     const result={errors:[],warnings:[],variants:[],summary:null};
     try{
       Study.checkDraft(d);
       const variants=Study.variants(d);
       const validationWarnings=new Set();
-      const rows=await post('/validate',{configs:variants.map(v=>v.config)},{signal});
+      const rows=await post('/validate',{configs:variants.map(v=>v.config),
+        ...(d.seedPolicy?{seedPolicy:d.seedPolicy}:{})},{signal});
       rows.forEach((r,i)=>{
         for(const key of ['errors','warnings']){
           for(const raw of r[key]){
             if(i&&rows[0][key].some(b=>b.message===raw.message&&b.path===raw.path))continue;
             if(key==='warnings')validationWarnings.add(JSON.stringify([i,raw.path,raw.message]));
-            let issue=key==='errors'?repair(raw,variants[i].config):raw;
-            if(key==='warnings'&&raw.path==='training.checkpoint_every_episodes'&&r.config){
-              const {training,environment,algorithm}=r.config;
-              const steps=algorithm.parameters.n_steps;
-              const requests=Math.ceil(environment.duration_s/environment.decision_s);
-              if(steps>0&&Number.isSafeInteger(requests)&&requests>0){
-                const gcd=(a,b)=>b?gcd(b,a%b):a;
-                const multiple=steps/gcd(requests,steps);
-                const next=Math.ceil(training.checkpoint_every_episodes/multiple)*multiple;
-                issue={...raw,message:raw.message+' Next aligned Save every setting for this variant: '+next+
-                  (next>training.episodes?' episodes, beyond the requested training length.':' episodes.')};
-              }
-            }
+            const issue=key==='errors'?repair(raw,variants[i].config):raw;
             const path=i&&(key==='errors'||issue.path===d.comparison.path)?'comparison.values':issue.path;
             const message=(i?variants[i].label+' · ':'')+issue.message;
             if(!result[key].some(e=>e.message===message&&e.path===path))result[key].push({message,path});
@@ -624,7 +642,9 @@ window.Designer=(()=>{
       });
       if(!result.errors.length){
         result.variants=variants.map((v,i)=>({...v,config:rows[i].config}));
-        window.Portable?.checkSeeds(d.config,result.variants);
+        if(!d.seedPolicy||d.seedPolicy.mode==='explicit')window.Portable?.checkSeeds(d.config,result.variants);
+        if(seedsOnly)return result;
+        if(rows.every(row=>row.exposure))result.exposure=rows.map(row=>row.exposure);
         for(const [i,v] of result.variants.entries()){
           if(result.variants.slice(0,i).some(prev=>Study.diff(prev.config,v.config).length===0))
             throw Object.assign(Error('Two variants resolve to the same settings. Choose another alternative.'),{path:'comparison.values'});
@@ -651,23 +671,6 @@ window.Designer=(()=>{
               const reasons=Array.isArray(plan.reasons)?plan.reasons:[];
               if(plan.locallyRunnable!==true)result.localReason=reasons.join(' ')||'Local execution is unavailable.';
               if(plan.storage?.ready===false)result.localReason=plan.storage.reason||'Local storage check failed.';
-              for(const [i,variant] of plan.exposure.entries()){
-                for(const warning of variant.warning_details??(variant.warnings||[]).map(message=>({message,path:'training.episodes'}))){
-                  let message=(i?result.variants[i].label+' · ':'')+warning.message;
-                  if(warning.path==='training.traffic_seeds'){
-                    const train=variant.training, count=train.configured_traffic_seeds;
-                    const repeats=train.repeated_requested_episodes_per_learner;
-                    if(count>0&&repeats>0){
-                      const total=count+repeats;
-                      message+=' The requested sequence cycles in order. '+Planner.num(repeats)+
-                        (repeats===1?' episode reuses':' episodes reuse')+' a schedule.'+
-                        (total%count===0?' Each schedule is used '+Planner.num(total/count)+' times.':'')+
-                        ' Keep these settings for deliberate repeats.';
-                    }
-                  }
-                  if(!result.warnings.some(issue=>issue.message===message))result.warnings.push({message,path:warning.path});
-                }
-              }
               for(const warning of plan.warnings||[]){
                 if(!warning.path||!warning.message)continue;
                 const index=warning.variant-1;
@@ -675,11 +678,22 @@ window.Designer=(()=>{
                 if(!validationWarnings.has(JSON.stringify([index,warning.path,warning.message]))&&
                    !result.warnings.some(issue=>issue.message===message))result.warnings.push({message,path:warning.path});
               }
-            }else{
+            }else if(!result.exposure){
               result.warnings.push({path:'training.episodes',message:'The planned episode count is shown. The number the learner will actually run is unavailable. Check the launch review before starting.'});
             }
           }catch(error){
             result.localReason=error.message;
+          }
+        }
+        for(const [i,variant] of (result.exposure??[]).entries()){
+          for(const warning of variant.warning_details??[]){
+            const fixed=result.variants[i].config.environment.demand==='tempe_observed';
+            const traffic=warning.path==='training.traffic_seeds'&&!fixed;
+            if(traffic&&d.seedPolicy&&d.seedPolicy.mode!=='explicit')continue;
+            const message=(i?result.variants[i].label+' · ':'')+warning.message+
+              (traffic?' Choose Vary traffic to allocate training seeds automatically.':'');
+            const path=fixed&&warning.path==='training.traffic_seeds'?'training.episodes':warning.path;
+            if(!result.warnings.some(issue=>issue.message===message))result.warnings.push({...warning,path,message});
           }
         }
         result.summary=Study.summary(result.variants,result.exposure);
@@ -724,14 +738,17 @@ window.Designer=(()=>{
     if(preset?.config?.environment?.kind!=='junction')return false;
     const draft=newDraft(preset.label??presetNames[key]??key);
     draft.config=clone(preset.config);
+    draft.config.validation.history??={mode:key==='demo'?'final':'all'};
+    delete draft.seedPolicy;
+    Object.assign(draft,defaults(draft.config));
     add(draft);
     current().preset=key;
     remember();
     return true;
   }
-  const fingerprint=d=>JSON.stringify([d.name,d.config,d.comparison,d.workers]);
+  const fingerprint=d=>JSON.stringify([d.name,d.config,d.seedPolicy,d.comparison,d.workers]);
   function section(path){
-    if(/^(training|comparison|validation|evaluation|workers)/.test(path))return 2;
+    if(/^(training|comparison|validation|evaluation|workers|seedPolicy)/.test(path))return 2;
     if(/^(algorithm|environment\.(reward|interval_reward|observation_profile))/.test(path))return 1;
     return 0;
   }
@@ -739,6 +756,9 @@ window.Designer=(()=>{
     const elements=[...document.querySelectorAll('#studio [data-field]')].filter(el=>!el.disabled);
     const exact=key=>elements.find(el=>el.dataset.field===key);
     if(exact(path))return exact(path);
+    if(path.startsWith('seedPolicy'))return exact('seedPolicy.mode')||$('#d-seeds-title');
+    if(path.startsWith('validation.history'))return exact('validation.history.mode');
+    if(Planner.seedNames[path])return path==='training.traffic_seeds'&&exact('seedPolicy.mode')||$('#seedAdvanced summary');
     if(path==='algorithm.parameters.gamma'&&exact('environment.interval_reward.discount_s'))
       return exact('environment.interval_reward.discount_s');
     if(path.startsWith('environment.reward')||path==='environment.interval_reward')
@@ -757,6 +777,10 @@ window.Designer=(()=>{
     }
     for(let parent=field.parentElement;parent;parent=parent.parentElement)
       if(parent.tagName==='DETAILS')parent.open=true;
+    if(field.matches('#seedAdvanced summary')&&Planner.seedNames[path]){
+      field.parentElement.open=true;
+      $('#seedGroup').value=path;
+    }
     field.focus({preventScroll:true});
     field.scrollIntoView({block:'center'});
   }
@@ -793,7 +817,7 @@ window.Designer=(()=>{
       const label=field?.dataset.reference?Planner.referenceName(field.dataset.reference):
         field?.labels?.[0]?.textContent||issue.path.split('.').pop().replaceAll('_',' ');
       const location=issue.path==='name'?'Draft name':pages[section(issue.path)]+' · '+label;
-      return `<li><button type="button" data-fix="${esc(issue.path)}"><strong>${esc(location)}</strong> ${esc(issue.message)}</button></li>`;
+      return `<li><button type="button" data-fix="${esc(issue.path)}"><strong>${esc(location)}</strong> ${esc(issue.message)}</button>${issue.path==='validation.history.every_episodes'?'<button class="d-related" type="button" data-fix="training.checkpoint_every_episodes">Edit the save interval</button>':''}</li>`;
     }).join('');
     if(list.innerHTML!==items){
       const previous=document.activeElement?.dataset.fix;
@@ -855,7 +879,8 @@ window.Designer=(()=>{
       const oldAsideScroll=aside.scrollTop;
       const panel=$('#d-panel');
       const existingReview=!!panel.querySelector('#reviewDraftLabel');
-      const disclosures=new Set([...panel.querySelectorAll('details[open]')].map(el=>el.querySelector('summary')?.textContent));
+      const disclosureKey=el=>el.id||el.querySelector('summary')?.textContent;
+      const disclosures=new Set([...panel.querySelectorAll('details[open]')].map(disclosureKey));
       if(!result.errors.length){
         if(!result.localReason)entry.checked={fingerprint:stamp,result};
         entry.lastSummary=result.summary;
@@ -874,7 +899,8 @@ window.Designer=(()=>{
           target.scrollIntoView({block:'start'});
         };
         if(existingReview)
-          for(const el of panel.querySelectorAll('details'))el.open=disclosures.has(el.querySelector('summary')?.textContent);
+          for(const el of panel.querySelectorAll('details'))el.open=disclosures.has(disclosureKey(el));
+        Planner.bindValidationPages(panel,result.variants,validationPage);
       }
       if(mini){
         mini.disabled=false;
@@ -890,6 +916,8 @@ window.Designer=(()=>{
         $('#matrix').innerHTML=Planner.matrix(d,result.variants,result.summary,result);
       }
       if($('#d-evaluation-preview'))$('#d-evaluation-preview').innerHTML=Planner.evaluationPreview(result);
+      if($('#d-seed-preview'))Planner.updateSeeds($('#d-seed-preview'),d,result);
+      if($('#d-validation-preview'))Planner.refreshValidationPreview($('#d-validation-preview'),result,validationPage);
       for(const table of document.querySelectorAll('#studio .d-wide')){
         const labels=[...table.querySelectorAll('th')].map(th=>th.textContent);
         for(const row of table.tBodies[0].rows)

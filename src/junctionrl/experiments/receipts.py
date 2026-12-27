@@ -65,12 +65,19 @@ def verify_report(run, *, check_checkpoint_rows=True):
             validate_summary(manifest["config"], evaluation, report)
             if check_checkpoint_rows:
                 rows = []
+                scheduled = "history" in manifest["config"]["validation"]
+                if scheduled and not {"validation.json", "checkpoint-validation.json"} <= hashes.keys():
+                    raise ValueError("Missing scheduled checkpoint or final validation evidence")
                 if "checkpoint-validation.json" in hashes:
                     scores = read_json(run / "checkpoint-validation.json")
                     validate_checkpoint_rows(manifest, scores)
                     if scores["checkpoints"] != evaluation["checkpoints"]:
                         raise ValueError("Stale checkpoint measurements")
                     rows = scores["pairs"]
+                    if scheduled:
+                        from .reporting import validate_history_summary
+
+                        validate_history_summary(report, rows)
                 if "validation.json" in hashes:
                     validate_final_scores(manifest["config"], read_json(run / "validation.json"),
                                           evaluation["checkpoints"], rows)

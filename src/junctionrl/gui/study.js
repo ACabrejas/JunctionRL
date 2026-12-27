@@ -39,7 +39,7 @@ const Study = (() => {
   function safeTree(value,path,depth=0) {
     expect(depth < 16,path,'Nested structure is too deep.');
     if (Array.isArray(value)) {
-      expect(value.length <= 10000,path,'Reduce the number of entries in '+path+'.');
+      if (!/\.(traffic_seeds|policy_seeds)$/.test(path)) expect(value.length <= 10000,path,'Reduce the number of entries in '+path+'.');
       value.forEach(item=>safeTree(item,path,depth+1));
     } else if (isObject(value)) {
       for (const [key,item] of Object.entries(value)) {
@@ -58,7 +58,6 @@ const Study = (() => {
       expect(typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value),path,'Choose a listed option for '+labels[path]+'.');
     } else if (seedFields.includes(path)) {
       expect(Array.isArray(value) && value.every(Number.isSafeInteger),path,'Enter whole numbers separated by commas in '+labels[path]+'.');
-      expect(value.length <= (path==='training.policy_seeds'?256:10000),path,'This seed list exceeds the local planning limit.');
     } else {
       expect(false,path,'Unsupported proposal field '+path+'.');
     }
@@ -66,7 +65,11 @@ const Study = (() => {
 
   // Structural checks belong here. Scientific constraints and package defaults live in normalize().
   function checkDraft(d) {
-    fields(d,'draft',['schema','id','name','source','revision','config','comparison','workers']);
+    fields(d,'draft',['schema','id','name','source','revision','config','comparison','workers'],['seedPolicy']);
+    if (Object.hasOwn(d,'seedPolicy')) {
+      fields(d.seedPolicy,'seedPolicy',['mode'],['learners','validation','evaluation','repeat_every']);
+      expect(['automatic','repeat','explicit'].includes(d.seedPolicy.mode),'seedPolicy.mode','Choose a supported seed mode.');
+    }
     expect(d.schema===1,'schema','Unsupported draft version.');
     text(d.id,'id'); text(d.name,'name'); text(d.source,'source',2048);
     expect(Number.isSafeInteger(d.revision) && d.revision>=0 && d.revision<Number.MAX_SAFE_INTEGER,
@@ -81,7 +84,11 @@ const Study = (() => {
     fields(c.algorithm,'algorithm',['name'],['parameters','device','inputs']);
     fields(c.training,'training',['policy_seeds','traffic_seeds','episodes','checkpoint_every_episodes'],
       ['tensorboard','recording']);
-    fields(c.validation,'validation',['traffic_seeds']);
+    fields(c.validation,'validation',['traffic_seeds'],['history']);
+    if(Object.hasOwn(c.validation,'history')){
+      fields(c.validation.history,'validation.history',['mode'],['every_episodes']);
+      expect(['all','final','periodic'].includes(c.validation.history.mode),'validation.history.mode','Choose a supported validation schedule.');
+    }
     fields(c.evaluation,'evaluation',['traffic_seeds'],['reference_controllers','detector_dropout']);
     if (Object.hasOwn(c.evaluation,'reference_controllers')) {
       const references=c.evaluation.reference_controllers;
@@ -172,7 +179,13 @@ const Study = (() => {
       const perLearnerSeconds=effective?effective.training.simulated_s_per_learner:t.episodes*duration;
       const perLearnerDecisions=effective?effective.training.decisions_per_learner:t.episodes*steps;
       const finalValidationEpisodes=effective?effective.validation.final.episodes:runs*config.validation.traffic_seeds.length;
-      const validationEpisodes=effective?effective.validation.retained_checkpoints.episodes:checkpoints*finalValidationEpisodes;
+      const savedModels=product(checkpoints,runs);
+      const history=config.validation.history;
+      const scheduledValidationEpisodes=effective?effective.validation.retained_checkpoints.episodes:
+        history?.mode==='periodic'?null:history?.mode==='final'?finalValidationEpisodes:checkpoints*finalValidationEpisodes;
+      const reusedValidationEpisodes=effective?effective.validation.reused_final.episodes:finalValidationEpisodes;
+      const validationEpisodes=effective?effective.validation.additional_simulations.episodes:
+        scheduledValidationEpisodes===null?null:scheduledValidationEpisodes-reusedValidationEpisodes;
       const draws=config.evaluation.traffic_seeds.length;
       const conditions=config.evaluation.detector_dropout?2:1;
       const enabledReferences=Object.keys(config.evaluation.reference_controllers??{});
@@ -186,7 +199,7 @@ const Study = (() => {
       const uncappedRecording=!!t.recording&&t.recording.byte_limit===undefined;
       rows.push({label,steps,checkpoints,runs,episodes:product(perLearnerEpisodes,runs),
         seconds:product(perLearnerSeconds,runs),decisions:product(perLearnerDecisions,runs),
-        validationEpisodes,validationSeconds:product(validationEpisodes,duration),
+        savedModels,scheduledValidationEpisodes,reusedValidationEpisodes,validationEpisodes,validationSeconds:product(validationEpisodes,duration),
         finalValidationEpisodes,finalValidationSeconds:finalValidationEpisodes*duration,
         evaluationEpisodes,evaluationSeconds:evaluationEpisodes*duration,
         referenceEpisodes,referenceSeconds:referenceEpisodes*duration,recordingBytes,uncappedRecording});
@@ -195,7 +208,7 @@ const Study = (() => {
     }
     const totals={rows,jobs,sharedExposure:Array.isArray(exposure)};
     for (const key of ['runs','episodes','seconds','decisions','validationEpisodes','validationSeconds',
-      'finalValidationEpisodes','finalValidationSeconds','evaluationEpisodes','evaluationSeconds',
+      'savedModels','scheduledValidationEpisodes','reusedValidationEpisodes','finalValidationEpisodes','finalValidationSeconds','evaluationEpisodes','evaluationSeconds',
       'referenceEpisodes','referenceSeconds','recordingBytes']) {
       totals[key]=rows.some(row=>row[key]===null)?null:rows.reduce((n,r)=>n+r[key],0);
       expect(totals[key]===null||Number.isSafeInteger(totals[key])&&totals[key]>=0,
@@ -232,6 +245,8 @@ const Study = (() => {
     const result=copy(draft);
     for (const [path,value] of Object.entries(p.changes)) {
       setting(path,value);
+      if(seedFields.includes(path)&&result.seedPolicy&&result.seedPolicy.mode!=='explicit')
+        expect(false,path,'Keep the resolved seed order in Advanced seeds before proposing edits to exact lists.');
       write(result.config,path,value);
     }
     expect(diff(draft.config,result.config).length,'changes','The proposal leaves the draft unchanged.');

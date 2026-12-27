@@ -114,11 +114,49 @@ def validate_checkpoint_rows(manifest, validation, retained=None, *, decisions=N
                for (ep, count), (next_ep, next_count) in zip(ordered, ordered[1:])):
             raise ValueError(f"Inconsistent checkpoint history for learner {learner}")
 
-    if retained is not None:
+    schedule = config["validation"].get("history")
+    if schedule is not None:
+        _scheduled_coverage(config["training"], schedule, validation, checkpoints, retained)
+    elif "history" in validation or "selected_checkpoints" in validation:
+        raise ValueError("Unexpected checkpoint selection for a legacy plan")
+    if retained is not None and schedule is None:
         _check_inventory(retained, checkpoints, metadata=0, require_complete=True)
     if decisions is not None:
+        if schedule is not None and retained is not None:
+            if not isinstance(decisions, dict) or decisions.keys() != retained.keys() or any(
+                    not isinstance(decisions[s], dict) or decisions[s].keys() != retained[s].keys() for s in retained):
+                raise ValueError("Incomplete committed decisions for retained checkpoints")
+            decisions = {s: {n: decisions[s][n] for n in names} for s, names in checkpoints.items()}
         _check_inventory(decisions, checkpoints, metadata=1, require_complete=False)
     return retained is not None
+
+
+def _scheduled_coverage(training, schedule, validation, checkpoints, retained):
+    """Check the published selection, then reconstruct it when models are available."""
+    from .validation_schedule import normalize_history, selected_indices
+
+    declared = validation.get("selected_checkpoints")
+    if (normalize_history(training, validation.get("history")) != schedule
+            or not isinstance(declared, dict) or declared.keys() != validation["checkpoints"].keys()):
+        raise ValueError("Checkpoint selection disagrees with the approved validation history")
+    if retained is not None and (not isinstance(retained, dict) or retained.keys() != checkpoints.keys()
+                                 or any(not isinstance(saved, dict) for saved in retained.values())):
+        raise ValueError("Unexpected learner coverage in retained checkpoints")
+    for seed, rows in checkpoints.items():
+        scored = sorted(rows, key=_checkpoint_episode)
+        if declared[str(seed)] != scored:
+            raise ValueError(f"Missing or unexpected scheduled validation rows for learner {seed}")
+        # A portable report can prove internal consistency but cannot prove
+        # the existence of an omitted model without a retained inventory.
+        saved = scored if retained is None else sorted(retained[seed], key=_checkpoint_episode)
+        episodes = [_checkpoint_episode(name) for name in saved]
+        if retained is not None and any(
+                type(retained[seed][name]) is not int or retained[seed][name] != episode
+                for name, episode in zip(saved, episodes)):
+            raise ValueError(f"Invalid retained checkpoint episode for learner {seed}")
+        indices = selected_indices(training, schedule, episodes)
+        if [saved[i] for i in indices] != scored:
+            raise ValueError(f"Validation rows disagree with scheduled checkpoints for learner {seed}")
 
 
 def _check_inventory(inventory, checkpoints, *, metadata, require_complete):

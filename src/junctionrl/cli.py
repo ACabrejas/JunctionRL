@@ -74,6 +74,56 @@ def _study(args):
     return getattr(study, args.action.replace("-", "_"))(*values)
 
 
+def _score_commands(commands):
+    score = commands.add_parser(
+        "score-checkpoints", allow_abbrev=False,
+        help="preview or run supplemental validation of local checkpoints",
+        description="Preview saved episodes and remaining simulations on the original validation traffic. "
+        "To run or resume locally, repeat the selection with --approve REQUEST_ID and --trust-models. "
+        "Scores are saved separately. Training and held-out evaluation stay unchanged.",
+    )
+    score.add_argument("--run", type=Path, action=_Once, required=True, help="local experiment directory")
+    score.add_argument("--policy-seed", type=int, action=_Once, required=True, help="learner seed")
+    choices = score.add_mutually_exclusive_group(required=True)
+    choices.add_argument("--latest", action="store_true", help="latest saved checkpoint")
+    choices.add_argument("--episodes", type=int, nargs="+", action=_Once, help="exact saved episode numbers")
+    choices.add_argument("--range", type=int, nargs=2, metavar=("FIRST", "LAST"), action=_Once,
+                         help="saved episodes in this inclusive range")
+    score.add_argument("--stride", type=int, action=_Once, help="select every Nth save in --range, starting at the first")
+    score.add_argument("--approve", action=_Once, metavar="REQUEST_ID", help="exact requestId from the reviewed preview")
+    score.add_argument("--trust-models", action="store_true",
+                       help="confirm you trust these models because loading them can execute code")
+    progress = commands.add_parser(
+        "score-progress", allow_abbrev=False, help="read the latest checkpoint validation progress",
+        description="Print saved validation progress as JSON, or null if no update is available.",
+    )
+    progress.add_argument("--run", type=Path, action=_Once, required=True, help="local experiment directory")
+    progress.add_argument("--request-id", action=_Once, help="supplemental requestId (default: scheduled validation)")
+
+
+def _score_checkpoints(run, args):
+    if args.stride is not None and args.range is None:
+        raise ValueError("--stride requires --range.")
+    if args.approve is not None or args.trust_models:
+        if not (args.approve and args.trust_models):
+            raise ValueError("Scoring requires --approve REQUEST_ID and --trust-models together.")
+    selection = {"policy_seed": args.policy_seed}
+    if args.latest:
+        selection["latest"] = True
+    elif args.episodes:
+        selection["episodes"] = args.episodes
+    else:
+        selection.update(start=args.range[0], end=args.range[1])
+        if args.stride is not None:
+            selection["stride"] = args.stride
+
+    from .experiments.scoring import preview_scores, score_checkpoints
+
+    if args.approve is None:
+        return preview_scores(run, selection)
+    return score_checkpoints(run, selection, approve=args.approve, trust=args.trust_models)
+
+
 def main(argv=None):
     parser = _Parser(
         prog="junctionrl", description=__doc__,
@@ -108,7 +158,7 @@ def main(argv=None):
     train.add_argument("--workers", type=int, default=1, help="maximum simultaneous CPU learners (default: 1)")
     for name, description in (
         ("resume", "continue training from the latest checkpoints"),
-        ("validate-checkpoints", "score saved policies on validation traffic only"),
+        ("validate-checkpoints", "score the configured checkpoint history on validation traffic"),
         ("evaluate", "evaluate the final policies and matched baselines"),
         ("report", "write a report comparing policies on matched traffic"),
         ("verify-report", "check saved report files and measurements without loading models"),
@@ -120,6 +170,7 @@ def main(argv=None):
         elif name == "validate-checkpoints":
             command.add_argument("--refresh-final-validation", action="store_true",
                                  help="preserve previous validation files and refresh final validation from these scores")
+    _score_commands(commands)
     record = commands.add_parser("collect", help="record complete SUMO episodes")
     record.add_argument("--config", type=Path, required=True, help="JSON collection settings")
     record.add_argument("--run", type=Path, required=True, help="dataset directory")
@@ -202,7 +253,13 @@ def main(argv=None):
         run = run.expanduser().resolve()
 
         with redirect_stdout(sys.stderr):
-            if args.command == "collect":
+            if args.command == "score-checkpoints":
+                result = _score_checkpoints(run, args)
+            elif args.command == "score-progress":
+                from .experiments.scoring import score_progress
+
+                result = score_progress(run, request_id=args.request_id)
+            elif args.command == "collect":
                 from .collection import collect
                 from .experiments.storage import read_json
 

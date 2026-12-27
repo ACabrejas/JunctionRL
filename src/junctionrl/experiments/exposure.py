@@ -5,11 +5,19 @@ from math import isfinite, log
 from ..online_registry import PROVIDERS
 from .config import TEMPE_DEMAND, dropout_reference_ids
 from .traffic import decision_bound
+from .validation_schedule import normalize_history, selected_indices
 
 
 _ON_POLICY = {"ppo", "a2c", "recurrent_ppo", "maskable_ppo", "trpo"}
+_ROLLOUT_WARNING_ALGORITHMS = {"ppo", "recurrent_ppo", "maskable_ppo", "trpo"}
 _OFF_POLICY = {"dqn", "qrdqn", *PROVIDERS}
 _CHECKPOINT_PREVIEW_LIMIT = 10
+MAX_SCHEDULE_PAGE_LIMIT = 500
+_EXACT_SELECTION_LIMIT = 10_000
+_SHORT_ROLLOUT_DECISIONS = 32
+_SHORT_ROLLOUT_MIN_CALLS = 50
+_HIGH_VALIDATION_CHECKPOINTS = 25
+_HIGH_SAVED_CHECKPOINTS = 50
 
 
 def _ceil_div(numerator, denominator):
@@ -38,6 +46,36 @@ def batch_warning(steps, batch):
     return None
 
 
+def rollout_warning(algorithm_name, rollout, cadence, per_episode, final):
+    """Flag very short on-policy rollouts on multi-update runs without changing settings."""
+    if (algorithm_name not in _ROLLOUT_WARNING_ALGORITHMS or rollout is None or final is None
+            or rollout >= _SHORT_ROLLOUT_DECISIONS or final["rollouts"] < _SHORT_ROLLOUT_MIN_CALLS):
+        return None
+    span = f" ({rollout * cadence} s of traffic)" if cadence else ""
+    per_ep = ""
+    if per_episode and per_episode >= rollout:
+        updates_per_ep = per_episode / rollout
+        formatted = f"{updates_per_ep:.0f}" if updates_per_ep.is_integer() else f"{updates_per_ep:.1f}"
+        per_ep = f" (about {formatted} rollouts per episode)"
+    return (
+        f"Each rollout collects {rollout} decisions{span}, scheduling {final['rollouts']:,} updates per learner "
+        f"across {final['decisions']:,} decisions{per_ep}. Short on-policy rollouts increase update frequency and "
+        "can raise advantage-estimate variance; consider raising Rollout decisions (for example to 128 or 256 "
+        "with a matching Batch size) or clearing demo overrides to use the controller default."
+    )
+
+
+def _checkpoint_boundary(index, episodes, every, per_episode, rollout):
+    if rollout >= every * per_episode:
+        boundary_rollout = index
+    else:
+        boundary_rollout = _ceil_div(min(index * every, episodes) * per_episode, rollout)
+    decisions = boundary_rollout * rollout
+    completed, partial = divmod(decisions, per_episode)
+    return dict(rollouts=boundary_rollout, decisions=decisions, completed_episodes=completed,
+                partial_episode_decisions=partial)
+
+
 def _checkpoints(episodes, every, per_episode, rollout):
     """Count distinct rollout boundaries and preview the first ones and the last."""
     result = dict(every_episodes=every, count_per_learner=None, boundaries=None,
@@ -55,22 +93,131 @@ def _checkpoints(episodes, every, per_episode, rollout):
         # The final, potentially shorter interval can share a regular boundary.
         count = regular + (_ceil_div(regular * every * per_episode, rollout) < final_rollout)
 
-    def boundary(index):
-        if rollout >= every * per_episode:
-            boundary_rollout = index
-        else:
-            boundary_rollout = _ceil_div(min(index * every, episodes) * per_episode, rollout)
-        decisions = boundary_rollout * rollout
-        completed, partial = divmod(decisions, per_episode)
-        return dict(rollouts=boundary_rollout, decisions=decisions, completed_episodes=completed,
-                    partial_episode_decisions=partial)
-
     first = min(count, _CHECKPOINT_PREVIEW_LIMIT - 1)
-    rows = [boundary(index) for index in range(1, first + 1)]
+    rows = [_checkpoint_boundary(index, episodes, every, per_episode, rollout) for index in range(1, first + 1)]
     if first < count:
-        rows.append(boundary(count))
+        rows.append(_checkpoint_boundary(count, episodes, every, per_episode, rollout))
     return dict(result, count_per_learner=count, boundaries=rows,
                 omitted_boundaries_per_learner=count - len(rows))
+
+
+def _validation_schedule(training, history, checkpoints, per_episode, rollout):
+    """Build one shared 0-indexed schedule resolver for exposure summaries and bounded pages."""
+    schedule = normalize_history(training, history) if history is not None else {"mode": "all"}
+    mode = schedule["mode"]
+    every_m = schedule.get("every_episodes")
+    count = checkpoints["count_per_learner"]
+    if count is None:
+        return mode, every_m, (1 if mode == "final" else None), None
+    if count == 0:
+        return mode, every_m, 0, None
+    if mode == "final":
+        final_episode = checkpoints["boundaries"][-1]["completed_episodes"]
+        return mode, every_m, 1, lambda _position: final_episode
+
+    episodes = training["episodes"]
+    every = training["checkpoint_every_episodes"]
+
+    def checkpoint_episode(position):
+        return _checkpoint_boundary(position + 1, episodes, every, per_episode, rollout)["completed_episodes"]
+
+    if mode == "all":
+        return mode, every_m, count, checkpoint_episode
+
+    if count <= _EXACT_SELECTION_LIMIT:
+        completed = [checkpoint_episode(position) for position in range(count)]
+        chosen = selected_indices(training, history, completed)
+        return mode, every_m, len(chosen), lambda position: completed[chosen[position]]
+
+    # Bounded O(1)-per-item path for huge episode budgets where enumerating every save would be costly.
+    final_rollout = _ceil_div(episodes * per_episode, rollout)
+    final_completed = (final_rollout * rollout) // per_episode
+    if rollout >= every_m * per_episode:
+        return mode, every_m, count, checkpoint_episode
+
+    regular_m = final_completed // every_m
+    last_r = _ceil_div(regular_m * every_m * per_episode, rollout) if regular_m else 0
+    has_tail = last_r < final_rollout
+    total = regular_m + int(has_tail)
+
+    def periodic_episode(position):
+        r = (final_rollout if (has_tail and position == total - 1)
+             else _ceil_div((position + 1) * every_m * per_episode, rollout))
+        return (r * rollout) // per_episode
+
+    return mode, every_m, total, periodic_episode
+
+
+def _validation_selection(training, history, checkpoints, per_episode, rollout):
+    """Resolve scheduled validation checkpoints using actual retained episode boundaries."""
+    mode, every_m, total, episode_at = _validation_schedule(training, history, checkpoints, per_episode, rollout)
+    if checkpoints["count_per_learner"] is None:
+        return mode, every_m, total, None, None
+    first = min(total, _CHECKPOINT_PREVIEW_LIMIT - 1)
+    preview = [episode_at(position) for position in range(first)]
+    if first < total:
+        preview.append(episode_at(total - 1))
+    return mode, every_m, total, preview, total - len(preview)
+
+
+def _resolve_rollout(environment, algorithm):
+    kind, duration = environment["kind"], environment["duration_s"]
+    name, params = algorithm["name"], algorithm["parameters"]
+    if kind == "single_cross":
+        cadence = per_episode = None
+    else:
+        cadence = environment.get("decision_s", 3)
+        per_episode = _ceil_div(duration, cadence)
+    rollout = None
+    if name in _ON_POLICY:
+        rollout = _positive_int(params.get("n_steps"))
+    elif name in _OFF_POLICY:
+        rollout = _positive_int(params.get("train_freq", 4))
+    return cadence, per_episode, rollout
+
+
+def validation_schedule_page(config, *, offset=0, limit=100):
+    """Return one bounded page of actual scheduled validation episode positions.
+
+    Works in O(limit) time for large budgets without imposing a cap on study size.
+    """
+    if type(offset) is not int or offset < 0:
+        raise ValueError("offset must be a nonnegative integer")
+    if type(limit) is not int or not 1 <= limit <= MAX_SCHEDULE_PAGE_LIMIT:
+        raise ValueError(f"limit must be an integer from 1 to {MAX_SCHEDULE_PAGE_LIMIT}")
+
+    environment, algorithm, training = (config[key] for key in ("environment", "algorithm", "training"))
+    history = config["validation"].get("history")
+    cadence, per_episode, rollout = _resolve_rollout(environment, algorithm)
+    cadence_label = "fixed" if cadence else "action_dependent"
+    checkpoints = _checkpoints(training["episodes"], training["checkpoint_every_episodes"], per_episode, rollout)
+    count = checkpoints["count_per_learner"]
+    mode, every_m, total, episode_at = _validation_schedule(training, history, checkpoints, per_episode, rollout)
+
+    if count is None:
+        reason = (
+            "Timing depends on requested signals in this junction, so exact checkpoint episodes "
+            "are determined during the run."
+            if cadence is None else
+            "This method does not report its update interval, so exact checkpoint episodes "
+            "cannot be predicted before running."
+        )
+        return dict(
+            history_mode=mode, history_every_episodes=every_m, cadence=cadence_label,
+            exact=False, reason=reason, saved_checkpoints_per_learner=None,
+            total=total, offset=offset, limit=limit,
+            episodes=None, has_more=False, next_offset=None,
+        )
+
+    end = min(total, offset + limit)
+    page = [episode_at(position) for position in range(offset, end)]
+    has_more = offset + len(page) < total
+    return dict(
+        history_mode=mode, history_every_episodes=every_m, cadence=cadence_label,
+        exact=True, reason=None, saved_checkpoints_per_learner=count,
+        total=total, offset=offset, limit=limit, episodes=page,
+        has_more=has_more, next_offset=offset + len(page) if has_more else None,
+    )
 
 
 def _learning(algorithm, final, rollout, warnings):
@@ -258,14 +405,14 @@ def exposure(config):
     queue_baseline = _measurement(evaluation_seeds, duration, per_episode)
     baselines = dict(fixed=fixed_baseline, queue=queue_baseline)
     evaluation = config["evaluation"]
-    for name in evaluation.get("reference_controllers", {}):
-        baselines[name] = _measurement(evaluation_seeds, duration, per_episode)
+    for reference_name in evaluation.get("reference_controllers", {}):
+        baselines[reference_name] = _measurement(evaluation_seeds, duration, per_episode)
     fault = {}
     fault_episodes = 0
     if "detector_dropout" in evaluation:
         affected = dropout_reference_ids(evaluation)
         fault_episodes = (policy_count + len(affected)) * evaluation_seeds
-        fault = dict(dropout=dict(learned=learned_evaluation, baselines={name: baselines[name] for name in affected},
+        fault = dict(dropout=dict(learned=learned_evaluation, baselines={ref: baselines[ref] for ref in affected},
                                   total=_measurement(fault_episodes, duration, per_episode)))
     # A free-running fixed corridor controller is not an RL decision stream.
     decision_counts = [item["decisions"] for item in (learned_evaluation, *baselines.values())]
@@ -274,6 +421,8 @@ def exposure(config):
         evaluation_total["decisions"] = sum(decision_counts) + fault_episodes * (per_episode or 0)
 
     learning = _learning(algorithm, final, rollout, warnings)
+    if message := rollout_warning(algorithm["name"], rollout, cadence, per_episode, final):
+        warnings.append(("algorithm.parameters.n_steps", message))
     train = _training(episodes, duration, cadence, per_episode, final, policy_count, len(training["traffic_seeds"]))
     if extra := train["overshoot_decisions_per_learner"]:
         warnings.append(("training.episodes",
@@ -293,7 +442,36 @@ def exposure(config):
         warnings.append(("training.traffic_seeds",
                          f"Each learner runs {used:,} episodes with {available:,} training traffic "
                          f"{'seed' if available == 1 else 'seeds'}. The same arrival schedules repeat. {fix}"))
+
+    history = config["validation"].get("history")
+    history_mode, history_every, selected_count, selected_episodes, omitted_selected = _validation_selection(
+        training, history, checkpoints, per_episode, rollout,
+    )
     final_validation_episodes = policy_count * validation_seeds
+    if selected_count is None:
+        retained_episodes = additional_episodes = total_validation_episodes = None
+        reused_episodes = final_validation_episodes
+    else:
+        retained_episodes = selected_count * final_validation_episodes
+        reused_episodes = final_validation_episodes if selected_count >= 1 else 0
+        additional_episodes = max(0, selected_count - 1) * final_validation_episodes
+        total_validation_episodes = final_validation_episodes + additional_episodes
+    if selected_count is not None and selected_count > _HIGH_VALIDATION_CHECKPOINTS:
+        warnings.append((
+            "validation.history",
+            f"Each learner saves {count:,} checkpoints and schedules {selected_count:,} checkpoint validations "
+            f"({additional_episodes:,} additional validation simulations beyond final validation). "
+            "Set Validation history to Periodic or Final only, or increase Save every to reduce validation workload "
+            "while keeping recovery checkpoints.",
+        ))
+    elif count is not None and count > _HIGH_SAVED_CHECKPOINTS:
+        every = training["checkpoint_every_episodes"]
+        warnings.append((
+            "training.checkpoint_every_episodes",
+            f"Saving every {every:,} {'episode' if every == 1 else 'episodes'} creates {count:,} checkpoints per learner. "
+            "Increase Save every if you do not need that many recovery points.",
+        ))
+
     return dict(
         basis="fresh_uninterrupted_run",
         episode=dict(horizon_s=duration, traffic_warmup_s=0, terminal_clearance_s=0,
@@ -302,11 +480,16 @@ def exposure(config):
                      final_hold_s=duration - (per_episode - 1) * cadence if cadence else None),
         learning=learning, training=train, checkpoints=checkpoints,
         validation=dict(traffic_seeds=validation_seeds,
+                        history_mode=history_mode,
+                        history_every_episodes=history_every,
+                        selected_checkpoints_per_learner=selected_count,
+                        selected_checkpoint_episodes=selected_episodes,
+                        omitted_selected_checkpoints_per_learner=omitted_selected,
                         final=_measurement(final_validation_episodes, duration, per_episode),
-                        retained_checkpoints=_measurement(count * final_validation_episodes if count else None,
-                                                          duration, per_episode),
-                        total_with_retained_checkpoints=_measurement((count + 1) * final_validation_episodes
-                                                                     if count else None, duration, per_episode),
+                        retained_checkpoints=_measurement(retained_episodes, duration, per_episode),
+                        reused_final=_measurement(reused_episodes, duration, per_episode),
+                        additional_simulations=_measurement(additional_episodes, duration, per_episode),
+                        total_with_retained_checkpoints=_measurement(total_validation_episodes, duration, per_episode),
                         retained_checkpoints_include_final=True),
         evaluation=dict(traffic_seeds=evaluation_seeds, learned=learned_evaluation, baselines=baselines,
                         total=evaluation_total, selection="final_checkpoint", **fault),

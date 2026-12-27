@@ -43,13 +43,17 @@ def _validation(path, document, result):
     config = document["config"]
     final = path / "validation.json"
     history_file = path / "checkpoint-validation.json"
-    validation = {}
+    explicit = "history" in config.get("validation", {})
+    if explicit and not (final.is_file() and history_file.is_file()):
+        raise ValueError("Scheduled validation requires validation.json and checkpoint-validation.json. "
+                         "Run validate-checkpoints before reporting.")
+    validation, retained = {}, {}
     scores = []
     if history_file.exists():
         history = read_json(history_file)
         if history.get("checkpoints") != result["checkpoints"]:
             raise ValueError("Stale checkpoint measurements. Run validate-checkpoints again.")
-        retained, decisions = {}, {}
+        decisions = {}
         for seed in config["training"]["policy_seeds"]:
             latest, _ = latest_checkpoint(policy_directory(path, seed))
             if latest is None or latest.name != result["checkpoints"][str(seed)]:
@@ -64,7 +68,7 @@ def _validation(path, document, result):
         validate_final_scores(config, read_json(final), result["checkpoints"], scores)
     for row in scores:
         validation.setdefault(row["policy_seed"], []).append(dict(row, metrics=_measured(row["metrics"])))
-    return validation
+    return validation, retained
 
 
 def _measured(metrics):
@@ -78,7 +82,7 @@ def read_run(path):
     if "evaluation" in config:
         validate_measurements(config, "evaluation", result)
     env = config["environment"]
-    validation = _validation(path, document, result)
+    validation, retained = _validation(path, document, result)
     references = {key: columns([dict(_measured(p["baselines"][key]), traffic_seed=p["traffic_seed"])
                                 for p in result["pairs"]]) for key in result["pairs"][0]["baselines"]}
     for seed in config["training"]["policy_seeds"]:
@@ -99,7 +103,7 @@ def read_run(path):
                     logs.append({**row, **row["metrics"]})
         history = [{**row, **_measured(row["traffic_metrics"])} for row in state["episodes"]]
         held = [dict(_measured(p["policies"][str(seed)]), traffic_seed=p["traffic_seed"]) for p in result["pairs"]]
-        yield dict(run=path.resolve().name, resume_count=state.get("resume_count", 0),
+        policy = dict(run=path.resolve().name, resume_count=state.get("resume_count", 0),
                    discarded=state.get("discarded_decisions_on_resume", 0),
                    algorithm=config["algorithm"]["name"], seed=seed, scenario=env["scenario"],
                    reward=env.get("interval_reward", {}).get("objective", env.get("reward", "default")),
@@ -108,6 +112,10 @@ def read_run(path):
                    resources={k: state[k] for k in ("training_elapsed_s", "checkpoint_payload_bytes") if k in state},
                    diagnostics=columns(logs), evaluation=columns(held), references=references,
                    config=config, runtime=result.get("runtime", {}))
+        if "history" in config.get("validation", {}):
+            from .reporting import history_summary
+            policy["validation_history"] = history_summary(policy["checkpoints"], len(retained[seed]))
+        yield policy
 
 
 def differences(policies):

@@ -145,6 +145,12 @@ function validation(){
   }
   return [...groups.values()].map(g=>({...g,value:g.total/g.count}));
 }
+function validationHistory(run, scored){
+  const history=run.config?.validation?.history;
+  if(history?.mode==='final')return 'Final only was scheduled. Intermediate checkpoints were omitted by plan.';
+  if(history?.mode==='periodic')return 'Scheduled every '+count(history.every_episodes)+' training episodes, plus the last. Other checkpoints were omitted by plan.';
+  return scored<2?'A validation curve needs scores from at least two saved checkpoints.':'';
+}
 function chart(rows){
   const data=run.training;
   if(!data.length)return '<p>Training history unavailable.</p>';
@@ -165,7 +171,7 @@ function chart(rows){
   ${selected?`<path d="M${x(selected)} 15V196" stroke="#cb7814" stroke-dasharray="4 4"/>`:''}
   <polygon fill="url(#fade)" points="58,196 ${line} ${x(data.at(-1).episode)},196"/>
   <polyline fill="none" stroke="#008775" stroke-width="3" stroke-linejoin="round" points="${line}"/>
-  <polyline fill="none" stroke="#ce7b11" stroke-width="2" stroke-dasharray="5 4" points="${rows.map(r=>x(r.episode)+','+y(r.value)).join(' ')}"/>
+  ${rows.length>1?`<polyline fill="none" stroke="#ce7b11" stroke-width="2" stroke-dasharray="5 4" points="${rows.map(r=>x(r.episode)+','+y(r.value)).join(' ')}"/>`:''}
   ${data.map(r=>point(r,r[metric],false)+(r.episode%Math.ceil(data.length/10)?'':`<text x="${x(r.episode)}" text-anchor="middle" y="220">${r.episode}</text>`)).join('')}
   ${rows.map(r=>point(r,r.value,true)).join('')}</svg></div>`;
 }
@@ -184,21 +190,25 @@ function overview(){
   const rows=validation(), current=rows.find(r=>r.episode===selected);
   const training=run.training.find(r=>r.episode===selected)||run.training.at(-1);
   const selectedValidation=run.validation.filter(r=>r.episode===selected);
+  const historyLabel=validationHistory(run,rows.length);
+  const scoreSource=typeof run.source==='string'&&Number.isSafeInteger(run.learner.seed);
   const max=rows.reduce((largest,r)=>Math.max(r.value,largest),1);
   const ix=rows.indexOf(current);
   const visible=rows.length>20?rows.slice(Math.max(ix-4,0),ix+5):rows;
   view.innerHTML=`<div class="grid"><div class="box"><div class="head"><h2>Episode history ${help('Training points use each episode’s traffic. Validation uses the same reserved traffic across snapshots. Select a training point to read its recording.')}</h2>
   <select id="metric" aria-label="Chart metric">${Object.entries(metrics).map(([v,t])=>'<option value="'+v+'">'+t+'</option>').join('')}</select></div>
-  <div class="legend"><span>Training · ${run.training.length} episodes</span><span>Validation</span></div>
+  <div class="legend"><span>Training · ${run.training.length} episodes</span><span>${rows.length?'Scheduled validation · '+count(rows.length)+' scored':'Scheduled validation unavailable'}</span></div>
   ${chart(rows)}<p class="sub" style="text-align:center">Training episode</p></div>
   <div class="box"><div class="head" id="validationHead"><h2>Validation checkpoints ${help('Each row is the mean over validation traffic seeds. Choosing a checkpoint leaves the final evaluation unchanged.')}</h2></div>
+  ${historyLabel?'<p class="sub">'+esc(historyLabel)+'</p>':''}
   <p class="sub">Traffic seed${unique(run.validation.map(r=>r.traffic_seed)).length===1?'':'s'} ${esc(unique(run.validation.map(r=>r.traffic_seed)).join(', ')||'unavailable')} · ${metrics[metric]}</p>
   ${rows.length>20?'<label class="wb-checkpoints">Jump to checkpoint <select id="jumpCheck">'+rows.map(r=>'<option value="'+r.episode+'" '+(selected===r.episode?'selected':'')+'>Episode '+r.episode+'</option>').join('')+'</select></label>':''}
   <div style="margin-top:17px">${visible.map(r=>`<button class="pick" data-check="${r.episode}" aria-pressed="${selected===r.episode}">Episode ${r.episode}<i><b style="width:${100*r.value/max}%"></b></i>${format(r.value)}</button>`).join('')}</div>
   ${current?`<div class="foot"><small>Snapshot · ${esc(current.checkpoint)}</small>
   ${(run.availableEpisodes?.includes(selected)||run.decisions.some(r=>r.episode===selected))?`<button data-episode="${selected}">Inspect training episode ${selected} →</button>`:'<p>No recording for this episode.</p>'}</div>
   <details><summary>Service by validation draw</summary>
-  ${selectedValidation.map(r=>'<p>Seed '+esc(r.traffic_seed)+' · '+serviceCaption(r)+'</p>').join('')}</details>`:'<p>Validation results unavailable.</p>'}</div></div>
+  ${selectedValidation.map(r=>'<p>Seed '+esc(r.traffic_seed)+' · '+serviceCaption(r)+'</p>').join('')}</details>`:'<p>Scheduled validation evidence unavailable.</p>'}
+  ${scoreSource?'<button type="button" id="showCheckpointScoring">Score saved checkpoints ↓</button>':''}</div></div>
   <section class="box">
     <h2>Training evidence</h2>
     <p>${run.training.length} committed episodes of ${esc(run.config?.training?.episodes??'unknown')} planned ·
@@ -236,6 +246,11 @@ function overview(){
     if(el.tagName==='g')el.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();el.onclick()}};
   });
   finalPanel();
+  if(scoreSource){
+    view.insertAdjacentHTML('beforeend','<section class="box score-panel" id="checkpointScoring" aria-labelledby="scoreHeading"></section>');
+    renderCheckpointScoring($('#checkpointScoring'),{...run,index,name:names[index]});
+    $('#showCheckpointScoring').onclick=()=>$('#scoreHeading')?.focus();
+  }
   const p=run.provenance||{},runtime=p.runtime||{};
   const fields=[['Recorded start',run.started_at],['Source revision',p.source_revision],['Schema',p.schema_version],
     ['Python',runtime.python],['Platform',runtime.platform],['SUMO backend',runtime.sumo_backend],
@@ -330,6 +345,256 @@ function finalPanel(){
     link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
+}
+function renderCheckpointScoring(panel, source){
+  panel.innerHTML=`<h2 id="scoreHeading" tabindex="-1">Score saved checkpoints</h2>
+    <p>Score trained models locally on this run’s original validation traffic. Results are saved as a supplemental scoring request.</p>
+    <p class="sub">${esc(source.name||'Selected run')} · Learner seed ${esc(source.learner.seed)}</p>
+    <form class="score-form" novalidate>
+      <fieldset class="score-selection"><legend>Saved checkpoint selection</legend>
+        <label>Choose episodes <select id="scoreMode">
+          <option value="latest">Latest saved checkpoint</option><option value="list">List of saved episodes</option><option value="range">Range of saved episodes</option>
+        </select></label>
+        <label class="score-list" hidden>Episode numbers <input id="scoreEpisodes" maxlength="245760" aria-describedby="scoreListHelp" autocomplete="off">
+          <small id="scoreListHelp">Separate episode numbers with spaces or commas.</small></label>
+        <div class="score-range" hidden>
+          <label>First episode <input id="scoreFirst" type="number" min="1" step="1"></label>
+          <label>Last episode <input id="scoreLast" type="number" min="1" step="1"></label>
+          <label>Every Nth save <input id="scoreStride" type="number" min="1" step="1" value="1" aria-describedby="scoreRangeHelp"></label>
+          <small id="scoreRangeHelp">Includes saved checkpoints within the episode range.</small>
+        </div>
+      </fieldset>
+      <button type="submit" id="scorePreview">Review saved checkpoints</button>
+      <p class="score-message" role="status"></p>
+    </form>
+    <section class="score-review" aria-labelledby="scoreReviewHeading" hidden>
+      <h3 id="scoreReviewHeading" tabindex="-1">Review scoring request</h3>
+      <div class="score-review-detail"></div>
+      <label class="score-trust"><input id="scoreTrust" type="checkbox"> I trust the source of these saved model files and approve loading them locally.</label>
+      <button id="scoreRun" type="button" class="primary" disabled>Approve and score checkpoints</button>
+    </section>
+    <section class="score-activity" aria-labelledby="scoreActivityHeading" hidden>
+      <h3 id="scoreActivityHeading" tabindex="-1">Scoring progress</h3>
+      <p class="score-progress" role="status"></p><progress aria-label="Verified scoring draws" hidden></progress>
+      <p class="score-progress-meta sub"></p>
+      <p class="score-progress-message" role="status"></p>
+      <div class="score-actions"><button id="scoreReconnect" type="button" hidden>Reconnect</button>
+      <button id="scoreRetry" type="button" hidden>Review remaining validation</button></div>
+    </section>
+    <section class="score-output" aria-label="Supplemental scoring result" hidden></section>`;
+  const find=selector=>panel.querySelector(selector);
+  const mode=find('#scoreMode'), episodes=find('#scoreEpisodes');
+  const first=find('#scoreFirst'), last=find('#scoreLast'), stride=find('#scoreStride');
+  const form=find('form'), fieldset=find('fieldset'), previewButton=find('#scorePreview');
+  const feedback=find('.score-message'), reviewPanel=find('.score-review'), trust=find('#scoreTrust'), approve=find('#scoreRun');
+  const activity=find('.score-activity'), progress=find('progress'), reconnect=find('#scoreReconnect'), retry=find('#scoreRetry');
+  const output=find('.score-output');
+  const key='jr:checkpoint-score:'+source.source;
+  const policy_seed=source.learner.seed;
+  const terminal=new Set(['completed','complete','failed','interrupted','cancelled','idle','unavailable','stale']);
+  const retryable=new Set(['failed','interrupted','cancelled','idle']);
+  const completed=new Set(['completed','complete']);
+  let attempt, preview, status, revision=0, reviewing=false, submitting=false, checking=false, disconnected=false;
+  let timer;
+  const requestIdOK=value=>typeof value==='string'&&value.length>0&&value.length<=128;
+  try{
+    const stored=JSON.parse(localStorage.getItem(key));
+    if(requestIdOK(stored?.requestId)&&stored.selection?.policy_seed===policy_seed)attempt=stored;
+  }catch{/* Scoring can continue without browser recovery across reloads. */}
+
+  const text=(element,message)=>{if(element.textContent!==message)element.textContent=message};
+  const details=data=>[data?.message,...(Array.isArray(data?.reasons)?data.reasons:[])].filter(s=>typeof s==='string'&&s);
+  const list=values=>Array.isArray(values)?values.slice(0,40).map(esc).join(', ')+(values.length>40?' and '+count(values.length-40)+' more':''):'';
+  const selections=(label,values)=>'<p>'+esc(label)+' · '+(list(values)||'None')+'</p>';
+  const expandedList=(label,values)=>'<details><summary>'+esc(label)+' ('+count(values.length)+')</summary><p></p></details>';
+  const busy=()=>Boolean(attempt&&(submitting||disconnected||!terminal.has(status?.state)));
+  const savedRange=()=>Number.isSafeInteger(source.learner.episodes)?source.learner.episodes:Number.MAX_SAFE_INTEGER;
+  const whole=value=>/^[0-9]+$/.test(value)&&Number.isSafeInteger(+value)&&+value>0;
+  const invalidate=()=>{revision++;reviewing=false;preview=null;trust.checked=false;reviewPanel.hidden=true;approve.disabled=true};
+  function updateForm(){
+    find('.score-list').hidden=mode.value!=='list';
+    find('.score-range').hidden=mode.value!=='range';
+    fieldset.disabled=busy();
+    previewButton.disabled=busy()||reviewing;
+    reconnect.hidden=!disconnected;
+    reconnect.disabled=checking;
+    retry.hidden=disconnected||!retryable.has(status?.state);
+  }
+  function fillSelection(selection){
+    if(Array.isArray(selection.episodes)){
+      mode.value='list';episodes.value=selection.episodes.join(', ');
+    }else if(selection.latest)mode.value='latest';
+    else{
+      mode.value='range';first.value=selection.start;last.value=selection.end;stride.value=selection.stride??1;
+    }
+    updateForm();
+  }
+  function selection(showError){
+    const bad=(field,error)=>{
+      if(showError){field.setAttribute('aria-invalid','true');field.focus();text(feedback,error)}
+      return null;
+    };
+    if(mode.value==='latest')return {policy_seed,latest:true};
+    if(mode.value==='list'){
+      const values=episodes.value.trim().split(/[\s,]+/);
+      if(!values.every(value=>whole(value)&&+value<=savedRange()))return bad(episodes,'Enter saved episode numbers within this learner’s committed training.');
+      const chosen=values.map(Number);
+      if(new Set(chosen).size!==chosen.length)return bad(episodes,'Enter each episode number once.');
+      return {policy_seed,episodes:chosen};
+    }
+    if(!whole(first.value))return bad(first,'Enter a positive whole number for the first episode.');
+    if(!whole(last.value)||+last.value<+first.value)return bad(last,'Enter a last episode at or after the first episode.');
+    if(!whole(stride.value))return bad(stride,'Enter a positive whole number for the saved checkpoint stride.');
+    return {policy_seed,start:+first.value,end:+last.value,stride:+stride.value};
+  }
+  async function request(endpoint,payload){
+    const response=await fetch('/scores/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({index:source.index,source:source.source,...payload})});
+    const data=await response.json().catch(()=>null);
+    if(!response.ok||!data)throw Error([data?.error,...details(data)].filter(Boolean).join(' ')||'Check the local Workbench server and source files.');
+    return data;
+  }
+  form.oninput=event=>{
+    invalidate();
+    event.target.removeAttribute('aria-invalid');
+    text(feedback,'');
+    updateForm();
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(busy()||reviewing)return;
+    const chosen=selection(true);
+    if(!chosen)return;
+    invalidate();reviewing=true;updateForm();
+    const ticket=revision;
+    text(feedback,'Checking saved checkpoints and original validation traffic…');
+    try{
+      const data=await request('preview',{selection:chosen});
+      if(!panel.isConnected||revision!==ticket)return;
+      const ready=data.ready===true&&requestIdOK(data.requestId)&&data.policySeed===policy_seed&&data.selectedEpisodes?.length>0;
+      if(ready)preview={requestId:data.requestId,selection:chosen};
+      text(feedback,'');
+      const detailPanel=find('.score-review-detail');
+      const lists=[['Available saved episodes',data.availableEpisodes,0],['All selected episodes',data.selectedEpisodes,40],
+        ['All validation seeds',data.trafficSeeds,40]].filter(([,values,minimum])=>values?.length>minimum);
+      const reasons=details(data);
+      detailPanel.innerHTML=`<p><strong>${count(data.selectedEpisodes?.length)} of ${count(data.availableEpisodes?.length)} saved checkpoints selected</strong></p>
+        ${selections('Selected episodes',data.selectedEpisodes)}${selections('Original validation traffic seeds',data.trafficSeeds)}
+        <p>${count(data.completed)} of ${count(data.total)} draws verified · ${count(data.remaining)} remaining.</p>
+        ${lists.map(([label,values])=>expandedList(label,values)).join('')}
+        ${reasons.map(message=>'<p class="score-message">'+esc(message)+'</p>').join('')}
+        ${!ready&&!reasons.length?'<p class="score-message">Scoring is unavailable for this selection. Check the saved checkpoints and local scoring setup.</p>':''}
+        ${ready?'<p class="sub">Request <code>'+esc(data.requestId)+'</code></p>':''}`;
+      detailPanel.querySelectorAll('details').forEach((entry,i)=>entry.ontoggle=()=>{
+        const values=lists[i][1];
+        if(entry.open)text(entry.querySelector('p'),values.join(', '));
+      });
+      reviewPanel.hidden=false;trust.parentElement.hidden=approve.hidden=!ready;
+      find('#scoreReviewHeading').focus({preventScroll:false});
+    }catch(error){
+      if(panel.isConnected&&revision===ticket)text(feedback,'Preview unavailable. '+error.message);
+    }finally{
+      if(revision===ticket){reviewing=false;updateForm()}
+    }
+  };
+  trust.onchange=()=>{approve.disabled=!(trust.checked&&preview&&!busy())};
+  approve.onclick=async()=>{
+    if(!trust.checked||!preview||busy())return;
+    if(JSON.stringify(selection(false))!==JSON.stringify(preview.selection)){
+      invalidate();text(feedback,'The checkpoint selection changed. Review the new selection before approving.');
+      previewButton.focus();return;
+    }
+    attempt=preview;
+    try{localStorage.setItem(key,JSON.stringify(attempt))}catch{/* The active view still has the request ID. */}
+    invalidate();submitting=true;disconnected=false;status=null;
+    activity.hidden=false;output.hidden=true;output.replaceChildren();
+    paintStatus('Submitting the approved request…');
+    find('#scoreActivityHeading').focus();
+    try{
+      const data=await request('run',{selection:attempt.selection,approve:attempt.requestId,trust:true});
+      if(panel.isConnected)showStatus(data);
+    }catch(error){
+      if(panel.isConnected)paintStatus('Start acknowledgement unavailable. Checking this request before offering a retry. '+error.message);
+    }finally{
+      submitting=false;
+      if(panel.isConnected&&!terminal.has(status?.state))void checkStatus();
+      else updateForm();
+    }
+  };
+  function paintStatus(message=''){
+    const known=Number.isSafeInteger(status?.completed)&&Number.isSafeInteger(status?.total)&&status.total>0;
+    const state=status?.state;
+    const heading={completed:'Scoring complete',complete:'Scoring complete',failed:'Scoring failed',interrupted:'Scoring interrupted',
+      cancelled:'Scoring cancelled',idle:'No active scoring attempt',unavailable:'Scoring status unavailable',stale:'Scoring request changed'}[state]||'Scoring checkpoints';
+    text(find('.score-progress'),(disconnected?'Last known progress · ':'')+heading+(known?' · '+count(status.completed)+' of '+count(status.total)+' draws complete':''));
+    progress.hidden=!known;
+    if(known){progress.max=status.total;progress.value=status.completed}
+    const when=status?.updatedAt;
+    const updated=when==null?null:new Date(typeof when==='number'&&when<1e12?when*1000:when);
+    text(find('.score-progress-meta'),['Learner '+(status?.policySeed??policy_seed),
+      status?.checkpointEpisode!=null?'Checkpoint episode '+status.checkpointEpisode:'',
+      status?.trafficSeed!=null?'Validation seed '+status.trafficSeed:'',
+      Number.isSafeInteger(status?.reused)?count(status.reused)+(status.reused===1?' verified draw reused':' verified draws reused'):'',
+      updated&&Number.isFinite(updated.getTime())?'Updated '+updated.toLocaleString():'',
+      'Request '+attempt.requestId].filter(Boolean).join(' · '));
+    const hint=retryable.has(state)?'Review the remaining draws to continue from verified validation evidence.':'';
+    text(find('.score-progress-message'),[message,...details(status),hint].filter(Boolean).join(' '));
+    updateForm();
+  }
+  function showStatus(data){
+    if(data.requestId&&data.requestId!==attempt.requestId)throw Error('The local server returned a different scoring request.');
+    const reconnectFocused=document.activeElement===reconnect;
+    status={...status,...data};
+    if(completed.has(status.state)&&!Array.isArray(status.pairs)){
+      status={...status,state:'interrupted',message:'Verified supplemental scoring evidence is unavailable. Check the source files and review this request again.'};
+    }
+    disconnected=false;
+    paintStatus();
+    if(reconnectFocused)find('#scoreActivityHeading').focus({preventScroll:true});
+    if(completed.has(status.state)&&Array.isArray(status.pairs)&&output.hidden){
+      output.hidden=false;
+      renderSupplementalScores(output,source,attempt,status);
+    }
+  }
+  async function checkStatus(){
+    if(checking||submitting||!attempt||!panel.isConnected)return;
+    clearTimeout(timer);checking=true;updateForm();
+    try{
+      const data=await request('status',attempt);
+      if(panel.isConnected)showStatus(data);
+    }catch(error){
+      if(panel.isConnected){disconnected=true;paintStatus('Connection lost. Check the local server and reconnect to this request. '+error.message)}
+    }finally{
+      checking=false;
+      if(panel.isConnected){
+        updateForm();
+        if(!disconnected&&!terminal.has(status?.state))timer=setTimeout(checkStatus,1500);
+      }
+    }
+  }
+  reconnect.onclick=()=>{void checkStatus()};
+  retry.onclick=()=>{fillSelection(attempt.selection);form.requestSubmit()};
+  if(attempt){
+    fillSelection(attempt.selection);
+    activity.hidden=false;paintStatus('Checking the saved scoring request…');void checkStatus();
+  }else updateForm();
+}
+function renderSupplementalScores(output,source,attempt,result){
+  const rows=result.pairs.filter(row=>row.policy_seed===source.learner.seed)
+    .map(row=>({...row.metrics,episode:row.completed_episodes,traffic_seed:row.traffic_seed,checkpoint:row.checkpoint}));
+  output.innerHTML=`<div class="head"><h3>Supplemental scoring result</h3><button type="button" id="scoreExport">Export scoring evidence ↓</button></div>
+    <p>${count(result.selectedEpisodes?.length??unique(rows.map(row=>row.episode)).length)} selected checkpoints${Array.isArray(result.availableEpisodes)?' of '+count(result.availableEpisodes.length)+' available':''} · ${count(rows.length)} validation draws.</p>
+    <div class="score-curves"></div>`;
+  const exportButton=output.querySelector('#scoreExport');
+  exportButton.onclick=()=>{
+    const evidence={...result,format:'junctionrl.workbench.supplemental-scores',version:1,source:source.source,
+      run:source.name,learner:source.learner,config:source.config,selection:attempt.selection,requestId:attempt.requestId};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(evidence,null,2)],{type:'application/json'}));
+    const link=document.createElement('a');
+    link.href=url;link.download='junctionrl-supplemental-scores.json';link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+  window.renderCurves?.(output.querySelector('.score-curves'),[{...source,validation:rows}],{supplementalRequest:attempt.requestId});
 }
 function failed(e){
   $('#toolbar').replaceChildren();$('#alerts').replaceChildren();

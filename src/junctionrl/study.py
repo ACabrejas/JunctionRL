@@ -47,6 +47,21 @@ def discover():
             "description": "Optional fixed reference threshold within the configured green range.",
         },
     }
+    result["seedPolicy"] = {
+        "modes": ["automatic", "repeat", "explicit"],
+        "counts": ["learners", "validation", "evaluation"],
+        "example": {"mode": "repeat", "repeat_every": 10},
+        "description": "Set seedPolicy on the request to resolve all variants together. "
+                       "Omit it to keep the supplied lists. Review the resolved lists before approval.",
+    }
+    result["validationHistory"] = {
+        "configField": "validation.history",
+        "modes": ["final", "periodic", "all"],
+        "example": {"mode": "periodic", "every_episodes": 4},
+        "description": "Omission scores every save. Choose a periodic interval divisible by "
+                       "training.checkpoint_every_episodes. All modes include the last model. "
+                       "Preview exposure for the expected workload. Only the final model is evaluated.",
+    }
     result["exampleRequest"] = dict(schemaVersion=1, target="local",
                                     configs=[deepcopy(result["template"])], metrics=["mean_queue_vehicles"])
     return result
@@ -132,7 +147,8 @@ def _preview_plan(workspace, request):
     from .experiments.worker_limits import check_worker_limit
 
     required = {"schemaVersion", "target", "configs", "metrics"}
-    if not isinstance(request, dict) or not required <= set(request) <= required | {"question", "workers", "sourceStudyId"}:
+    optional = {"question", "workers", "sourceStudyId", "seedPolicy"}
+    if not isinstance(request, dict) or not required <= set(request) <= required | optional:
         raise ValueError("Unknown local study request fields or missing required fields.")
     if type(request["schemaVersion"]) is not int or request["schemaVersion"] != 1 or request["target"] != "local":
         raise ValueError("Choose schemaVersion 1 and target local. Use study batch for experimental Batch.")
@@ -151,7 +167,14 @@ def _preview_plan(workspace, request):
     variants, warnings, reasons, changes, rollouts = [], [], [], [], []
     learners = episodes = seconds = recording = 0
     uncapped_recording = False
-    for i, raw in enumerate(request["configs"], 1):
+    drafts = request["configs"]
+    if "seedPolicy" in request:
+        from .experiments.seeds import resolve_seeds
+
+        if not isinstance(request["seedPolicy"], dict):
+            raise ValueError("Supply a seedPolicy object or omit it for explicit lists.")
+        drafts = resolve_seeds(drafts, request["seedPolicy"])
+    for i, raw in enumerate(drafts, 1):
         try:
             config, issues = _variant(raw, metrics)
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:

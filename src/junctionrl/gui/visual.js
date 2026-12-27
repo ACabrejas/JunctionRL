@@ -360,6 +360,10 @@
             <label>Find a parameter<select class="vj-find"></select></label>
             <label><input type="checkbox" class="vj-explain"> Show explanations</label>
           </div>
+          <div class="vj-rollout-reset" hidden>
+            <button type="button" aria-describedby="vj-rollout-reset-help">Use controller defaults</button>
+            <p class="sub" id="vj-rollout-reset-help">Clears Rollout decisions and Batch size overrides. Undo restores both values.</p>
+          </div>
           <div class="vj-params"></div>
         </details>
       </section>
@@ -391,7 +395,7 @@
       const shape=!env.observation_profile&&laneCount&&stageCount?laneCount+5+(algo.inputs==='raw'?0:2*(stageCount-1)):null;
       find('method').innerHTML=`<div>${features.map(f=>'<span>'+esc(f)+'</span>').join('')}<span>Device · ${esc(algo.device??'cpu')}</span></div>
         <details class="vj-method-info"><summary>What these settings mean</summary>
-          ${algo.name==='ppo'?'<p>PPO (Proximal Policy Optimization) limits how far the learner changes its choices in one update.</p>':''}
+          ${algo.name==='ppo'?'<p>PPO (Proximal Policy Optimization) limits how far the learner changes its choices in one update. Review the number of planned updates when carrying a short rollout into a longer study.</p>':''}
           <p>${info?.off_policy?'Off-policy training can reuse decisions collected by an earlier version of the learner.':'On-policy training uses decisions from the current version of the learner.'}</p>
           ${info?.policy==='MlpPolicy'?'<p>MlpPolicy is a neural network that maps the input numbers to action choices.</p>':''}
           <p>The device handles learning. Local jobs use the CPU. Study budget shows if required software is missing.</p>
@@ -440,6 +444,16 @@
       const info=spec();
       const host=find('params');
       host.innerHTML=parameters(algo,info,!!env.interval_reward);
+      const reset=find('rollout-reset');
+      const resettable=()=>!info?.off_policy&&['n_steps','batch_size'].some(name=>Object.hasOwn(algo.parameters??{},name));
+      reset.hidden=!resettable();
+      reset.querySelector('button').onclick=()=>{
+        delete algo.parameters.n_steps;
+        delete algo.parameters.batch_size;
+        ctx.change('algorithm.parameters',algo.parameters);
+        showParameters();
+        control(host,'algorithm.parameters.n_steps')?.focus({preventScroll:true});
+      };
       const jump=find('find');
       jump.replaceChildren(new Option('Choose a setting…',''));
       jump.onchange=()=>{
@@ -464,6 +478,7 @@
           const note=host.querySelector('[data-default-for="'+key+'"]');
           if(note)note.textContent=parameterNote(key,algo,info);
           if(value===undefined&&input.tagName==='INPUT')input.placeholder=String(parameterDefault(key,info)??'Default');
+          reset.hidden=!resettable();
           showDiscount();
         };
       });

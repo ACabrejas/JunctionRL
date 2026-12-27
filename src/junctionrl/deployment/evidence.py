@@ -3,8 +3,9 @@
 from math import isfinite
 import re
 
+from ..experiments.evidence import validate_checkpoint_rows
 from ..experiments.receipts import _OPTIONAL, _REQUIRED
-from ..experiments.reporting import METRICS, validate_summary
+from ..experiments.reporting import METRICS, validate_history_summary, validate_summary
 from ..experiments.storage import validate_measurements
 
 
@@ -59,12 +60,21 @@ def _check_measurements(config, phase, document, finals):
             _traffic(metrics)
 
 
-def _check_scores(document, finals, retained, validation):
+def _check_scores(document, finals, retained, validation, manifest, histories):
     if document["phase"] != "validation" or document["checkpoints"] != finals:
         raise ValueError("Inconsistent checkpoint validation phase or final checkpoints")
     pairs = document["pairs"]
     traffic = {pair["traffic_seed"]: pair["policies"] for pair in validation["pairs"]}
-    if not isinstance(pairs, list) or len(pairs) != len(retained) * len(traffic):
+    if "history" in manifest["config"]["validation"]:
+        # Supply every saved checkpoint. The shared reader derives the selected
+        # subset from actual episode positions, never from the archive's claims.
+        episodes = {seed: dict(history) for seed, history in histories.items()}
+        decisions = {seed: {name: retained[seed, name]["decisions"] for name in names}
+                     for seed, names in episodes.items()}
+        validate_checkpoint_rows(manifest, document, episodes, decisions=decisions)
+    elif "history" in document or "selected_checkpoints" in document:
+        raise ValueError("Unexpected checkpoint selection for legacy validation")
+    elif not isinstance(pairs, list) or len(pairs) != len(retained) * len(traffic):
         raise ValueError("Incomplete checkpoint validation row coverage")
     seen = set()
     for row in pairs:
@@ -105,16 +115,20 @@ def _check_summary(report, config, evaluation, retained):
             raise ValueError("Report summary disagrees with raw evaluation rows")
 
 
-def check_training_evidence(config, prefix, documents, histories, *, reported):
+def check_training_evidence(config, prefix, documents, histories, hashes, *, reported):
     """Bind scientific rows to the reviewed configuration and published checkpoints."""
     try:
-        if documents[prefix + "manifest.json"]["config"] != config:
+        manifest = documents[prefix + "manifest.json"]
+        if manifest["config"] != config:
             raise ValueError("Manifest differs from the reviewed training configuration")
         retained, finals = {}, {}
         for seed, history in histories.items():
             previous = 0
             for checkpoint, completed in history:
-                state = documents[f"{prefix}policies/{seed}/checkpoints/{checkpoint}/state.json"]
+                folder = f"{prefix}policies/{seed}/checkpoints/{checkpoint}/"
+                state = documents[folder + "state.json"]
+                if "model_sha256" in state and state["model_sha256"] != hashes[folder + "model.zip"]:
+                    raise ValueError("Model differs from the saved checkpoint digest")
                 count, decisions = state["completed_episodes"], state["decisions"]
                 if (type(count) is not int or count != completed or type(decisions) is not int
                         or decisions < count or decisions <= previous):
@@ -125,10 +139,18 @@ def check_training_evidence(config, prefix, documents, histories, *, reported):
         validation = documents[prefix + "validation.json"]
         _check_measurements(config, "validation", validation, finals)
         if prefix + "checkpoint-validation.json" in documents:
-            _check_scores(documents[prefix + "checkpoint-validation.json"], finals, retained, validation)
+            _check_scores(documents[prefix + "checkpoint-validation.json"], finals, retained, validation,
+                          manifest, histories)
         if reported:
             evaluation = documents[prefix + "evaluation.json"]
             _check_measurements(config, "evaluation", evaluation, finals)
-            _check_summary(documents[prefix + "report.json"], config, evaluation, retained)
+            report = documents[prefix + "report.json"]
+            _check_summary(report, config, evaluation, retained)
+            if "history" in config["validation"]:
+                rows = documents[prefix + "checkpoint-validation.json"]["pairs"]
+                if (type(report.get("checkpoint_validation_rows")) is not int
+                        or report["checkpoint_validation_rows"] != len(rows)):
+                    raise ValueError("Report validation count disagrees with raw measurements")
+                validate_history_summary(report, rows, histories)
     except (AttributeError, KeyError, TypeError, OverflowError) as exc:
         raise ValueError(f"Malformed training evidence at {prefix or 'results'}") from exc
