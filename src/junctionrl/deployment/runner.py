@@ -38,10 +38,11 @@ PY
 """.replace("PLAN_HASH", plan_hash)
     if sweep:
         return preflight + f'exec "$py" -I -m junctionrl.sweep sweep.json --workers {workers}\n'
-    return preflight + """for phase in train validate-checkpoints evaluate report; do
+    parallel = f" --workers {workers}" if workers > 1 else ""
+    return preflight + f"""for phase in train validate-checkpoints evaluate report; do
     echo "JunctionRL: $phase"
     if [ "$phase" = train ]; then
-        "$py" -I -m junctionrl.cli train --config config.yaml --run results
+        "$py" -I -m junctionrl.cli train --config config.yaml --run results{parallel}
     else
         "$py" -I -m junctionrl.cli "$phase" --run results
     fi

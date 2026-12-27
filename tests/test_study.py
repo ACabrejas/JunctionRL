@@ -324,12 +324,23 @@ def test_cli_lifecycle(capsys, tmp_path, draft, worker):
 
 
 def test_cli_spending_requires_current_operator_review(tmp_path, draft, worker, capsys, monkeypatch):
-    from junctionrl.deployment import budget, operator
+    from junctionrl.deployment import budget, operator, readiness
     from test_deployment_operator import FakeCloud, TARGET
 
     fake = FakeCloud()
+    account = "operator@example.invalid"
+
+    def transport(args, **kwargs):
+        assert args[-3] == "--account=" + account
+        return fake(args[:-3] + args[-2:], **kwargs)
+
+    def ready(target, **kwargs):
+        return dict(target=target, ready=True, account=account, checks=[])
+
+    monkeypatch.setattr(readiness, "active_account", lambda **kwargs: account)
+    monkeypatch.setattr(readiness, "check", ready)
     monkeypatch.setattr(operator, "_gcloud", lambda: "gcloud")
-    monkeypatch.setattr(subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", transport)
 
     def batch(action, data, code=0):
         monkeypatch.setattr(sys, "stdin", StringIO(json.dumps(data)))
@@ -342,7 +353,12 @@ def test_cli_spending_requires_current_operator_review(tmp_path, draft, worker, 
     assert batch("budget", {})["enabled"] is False
     batch("budget", {"enabled": True}, code=2)
     plan = study.preview(tmp_path, draft)
-    first = batch("prepare", dict(definition=plan["definition"], variant=1, target=TARGET))
+    request = dict(definition=plan["definition"], variant=1, target=TARGET)
+    preview = batch("prepare", request)
+    assert not preview["review"].get("account_sha256")
+    first = batch("prepare", dict(request, live=True))
+    assert first["review"]["account_sha256"] == operator.account_digest(account)
+    assert account not in json.dumps(first)
     job = dict(jobId=first["review"]["job_id"])
     ids = dict(job, attemptId=first["review"]["attempt"])
     budget.quote(tmp_path, review_sha256=first["review_sha256"], currency="EUR", amount="2",
@@ -358,6 +374,10 @@ def test_cli_spending_requires_current_operator_review(tmp_path, draft, worker, 
     assert not fake.calls
     fresh = dict(old, approved_sha256=batch("current", job)["budget"]["approval"])
     batch("submit", dict(fresh, live=False), code=2)
+    with monkeypatch.context() as patch:
+        patch.setattr(readiness, "active_account", lambda **kwargs: "changed@example.invalid")
+        assert "account" in batch("submit", fresh, code=2)["error"].lower()
+    assert not fake.calls
     assert batch("submit", fresh)["state"] == "RUNNING"
     assert study.batch(tmp_path, "submit", fresh)["state"] == "RUNNING"
     configure(False)

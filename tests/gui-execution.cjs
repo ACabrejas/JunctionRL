@@ -827,7 +827,7 @@ test('Batch checks target identity, local reservation proof, price and archive t
   for(const [name,value] of Object.entries(target))await field(name).fill(value);
   await field('bucket').fill('changed-target');
   await q('#batchPrepare').click();
-  await page.getByText(/saved destination differs/).waitFor();
+  await page.getByText(/saved account or destination differs/).waitFor();
   await field('bucket').fill(target.bucket);
   await q('#batchPrepare').click();
   await q('#batchSubmit').waitFor();

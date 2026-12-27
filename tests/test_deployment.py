@@ -129,7 +129,7 @@ def test_training_sweep_linkage():
 
 def test_invalid_inputs():
     for kwargs in ({"target": "other"}, {"target": "batch", "workers": True},
-                   {"target": "batch", "workers": 2}):
+                   {"target": "batch", "workers": 4}):
         with pytest.raises(ValueError):
             build_plan(training(), **kwargs)
     bad = training()

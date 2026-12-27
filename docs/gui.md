@@ -193,33 +193,58 @@ Preview does not check project permissions, credits, prices or whether the named
 
 ## 7. Use Google Batch with explicit approval
 
-**Live mode can incur charges.** The experimental browser controls were tested with simulated provider responses. Review the [deployment guide](deployment.md) first. Use a trusted private workspace and a configured local Google Cloud CLI with an authorized account. Confirm the account, project, permissions, worker identity and budget with the project owner. Keep the fictional preview values out of live jobs. The Workbench checks operator estimates against a [workspace spending limit](cloud-budget.md). Actual charges can exceed estimates.
+**Live mode can incur charges.** The experimental browser controls were verified with simulated offline provider responses (no live Google Cloud training, billing, or remote scheduler execution was performed for 0.6.4). Review the [deployment guide](deployment.md) and the [user-owned worker image guide](batch-worker.md) first. Use a trusted private workspace and a configured local Google Cloud CLI with an authorised account. Keep the fictional preview values out of live jobs. The Workbench checks operator estimates against a [workspace spending limit](cloud-budget.md). Actual charges can exceed estimates.
 
-### Set the workspace policy
+### Connect Google Cloud and set the workspace policy
 
-Open **Settings → Cloud** in the normal Workbench. **Allow cloud spending** starts off. Off blocks new cloud submissions and retries, including credit-funded work. Local work, offline review and history stay available. Switching off does not stop existing jobs or their charges. Use a live session to monitor or cancel them.
+Normal Workbench startup stays disconnected from Google Cloud with zero background provider calls. Open **Settings → Cloud** in the ordinary Workbench (or choose **Set up Cloud** from **Review & jobs**):
 
-Choose the billing currency, enter **Maximum cloud spend per investigation** and select **Save changes**. You can do this while spending stays off. Only an authorised operator should turn the switch on and save again. Zero blocks submissions. Saving changes invalidates outstanding approvals and never starts a job. A saved limit survives switching off and reopening this workspace. Preview sessions always stay offline.
+1. Enter your non-secret target fields (`project`, `region`, `bucket`, digest-pinned `image`, `service_account`) and choose **Connect Google Cloud**. The Workbench binds your existing local `gcloud` sign-in in memory only (no credentials are saved in workspace preferences).
+2. Choose **Check readiness** to inspect billing, APIs, effective account, IAM, regional quota, storage, and worker image compatibility, including any `unknown` items and remedies. Use **Change project** or **Disconnect** when switching targets; any connect, check, or disconnect rotates the session and requires a fresh review before submission.
+3. **Allow cloud spending** starts off and blocks new submissions and retries, including credit-funded work. Local studies, offline preview (`--batch-preview`), history, and monitoring/cancellation of running jobs remain available. Choose **Currency**, enter **Maximum cloud spend per investigation**, and select **Save changes**. Only an authorised operator should turn **Allow cloud spending** on and save again.
 
-![Example only, showing a saved GBP limit in a temporary workspace](gui/cloud-settings.png)
+![Fictional offline 0.6.4 fixture showing Settings → Cloud connected state, readiness checks, and saved spending controls](gui/cloud-readiness.png)
 
-The Workbench, CLI and Python share the same setting for this workspace. Study clients can read it. Keep control of the local browser, shell and workspace files with the operator. An unrestricted local process can change files or invoke operator tools.
+*Fictional offline 0.6.4 simulated-provider fixture (real `readiness.check` with mocked transport; no live cloud account, project, or billing proof).*
 
-### Review one attempt
+The Workbench, CLI and Python share the same spending setting for this workspace. Study clients can read it, and an external agent host must obtain explicit human approval before conveying any exact approval digest (a readable hash only detects changes).
 
-Start a separate live session only when authorized. Choose one of `--batch-live` and `--batch-preview` per launch.
+### Review one attempt, track progress, and import results
 
-```sh
-junctionrl-gui --workspace my-study --batch-live
-```
+From the ordinary connected Workbench (you no longer need a separate `--batch-live` launch for interactive setup; `--batch-preview` still forces offline-only mode):
 
-1. Check the **LIVE** banner. Choose **Review Batch** and prepare one CPU variant, or open **Execution → Batch history** in the same workspace. Opening the window, reading history and preparing the review use local records only.
-2. Check the YAML, ordered seeds, project, region, bucket, service account, pinned image, machine, CPU, memory and task duration. Choose **Add estimate**. Enter the gross cost before credits and explain the assumptions, including compute, disks, storage, logs and transfers. Choose **Save estimate**. Check the remaining allowance and obtain spending approval for this exact review digest and attempt. A time limit cannot bound the total bill.
-3. Choose **Review live submission**. Check the details again, enter the displayed attempt ID exactly and acknowledge the spending approval. **Submit live job** uploads the reviewed files and requests execution. **Back** discards the confirmation.
-4. Reopen **Batch history** and choose **Refresh status** to contact Batch. The last provider observation can be older than the saved receipt. Closing a tab or stopping the Workbench leaves the job running. If the session changes, reload and reopen the saved attempt. If submission is uncertain, refresh the original attempt and reconcile it with an administrator before considering another submission.
+1. In **Review & jobs**, choose **Review Google Batch**. Select **Study variant**, **Learner workers** (`1` to `8`, bounded by learner count), **Task limit (seconds)** (`1` to `1,209,600` seconds, default `900`, matching Batch's 14-day running-job limit—separate from total turnaround including provisioning, upload, and transfer), and **Estimates and free space**, then choose **Prepare review**. Use **Edit resources** to adjust settings; changing resources, account, or target invalidates pending approval.
+2. Inspect the reviewed YAML, ordered seeds, validation schedule, scratch and retrieval limits, and gross cost inputs. Choose **Update estimate** (or **Add estimate**), enter a conservative gross cost before credits with written assumptions, and choose **Save estimate**.
 
-If an interruption left a reservation for the current attempt and the ledger can prove staging never started, Batch history offers **Reconcile local reservation…**. You can use it with spending off. Reopen the receipt after reconciliation, then review and approve the new quote before staging. If a legacy receipt lacks a storage guard, use **Prepare review** to obtain a guarded recipe after resolving any earlier provider work.
-5. To stop active work, choose **Cancel attempt**, match the ID, acknowledge possible costs and lost work, then choose **Confirm cancellation**. Refresh until the provider confirms the outcome. Retained storage can still incur charges. With spending enabled after confirmed cancellation or failure, **Prepare retry** creates a new review. It starts from the beginning and needs fresh spending approval and confirmation.
-6. After scheduler success, copy the exact `artifacts-…tar.gz` basename from that attempt's log into **Archive basename** and choose **Retrieve and verify**. Downloads can incur transfer costs. Check the displayed SHA-256 and storage generation. The generation identifies the specific version read from storage. Older receipts may show **Unknown**. Save any draft before choosing **Import evidence**. Use **Trust and import** only for a trusted source. The Workbench reloads **Results → Run library** with the recorded evidence and leaves models unopened.
+![Fictional offline 0.6.4 fixture showing Review Google Batch with Study variant, Learner workers, Task limit (seconds), Estimates and free space, and gross quote controls](gui/cloud-resources.png)
 
-If an action fails, reopen history before acting again. Do not reset or copy an uncertain journal to force a retry. Check remaining resources and charges with the project owner. Slurm remains available through offline ZIP export.
+*Fictional offline 0.6.4 simulated-provider fixture (actual `deployment.build_plan` with worker reserve; illustrative settings and zero live cost proof).*
+
+3. Choose **Review submission**, verify the target, account, duration, workers, gross estimate, and remaining allowance, then choose **Back to review** or **Confirm and submit**.
+4. Open **Execution → Batch history** to follow the attempt. Closing the browser leaves the remote job running; use **Reconnect**, **Refresh status**, and **View logs** (console link) to check provider state. If an interruption left an unstaged reservation and `budget.can_reconcile_locally` is true, **Reconcile local reservation…** releases it offline (even with spending off).
+5. To stop active work, choose **Cancel job**, confirm the attempt identity, and refresh until the provider confirms the outcome. After confirmed failure or cancellation with spending enabled, **Review retry** prepares a fresh review requiring a new estimate and approval (a retry starts over and does not resume a lost VM).
+6. After scheduler success, choose **Find archive** to discover candidate archives scoped under the approved attempt (showing basename, size, and exact decimal storage generation—no copying filenames from logs). Select the candidate and choose **Retrieve and verify** (or **Retry transfer** without retraining if a download fails; downloads can incur transfer charges even while spending is off). Inspect the SHA-256 and exact generation, then choose **Open verified results** → **Trust and import** to load verified evidence into **Results** while leaving model weights unopened.
+
+![Fictional offline 0.6.4 fixture showing Execution → Batch history with Find archive, Retrieve and verify, exact generation text, and Trust and import controls](gui/cloud-archives.png)
+
+*Fictional offline 0.6.4 simulated-provider fixture (successful recovery branch; no live storage transfer or remote job execution).*
+
+#### Additional fictional offline 0.6.4 fixture captures (all distinct controls)
+
+All captures below come from fictional offline 0.6.4 simulated-provider fixtures (`readiness.check` + `deployment.build_plan` with mocked transport; no live cloud account, billing, or remote execution). The **successful completion & recovery branch** and the **cancellation & retry branch** are separate simulated runs with independent IDs:
+
+| Branch / step | Captured screens |
+| --- | --- |
+| Setup, worker, spending & mobile | [Connect setup](gui/cloud-setup.png) · [Worker guidance](gui/cloud-worker.png) · [Spending permission](gui/cloud-permission.png) · [Allowance](gui/cloud-allowance.png) · [Narrow layout](gui/cloud-mobile.png) |
+| Review, quote & confirmation | [Prepared review](gui/cloud-review.png) · [Gross estimate](gui/cloud-estimate.png) · [Review submission](gui/cloud-confirm.png) |
+| Successful completion & recovery branch | [Running attempt](gui/cloud-running.png) · [Reconnect](gui/cloud-reconnect.png) · [Archive transfer](gui/cloud-transfer.png) · [Trust and import](gui/cloud-trust.png) · [Verified receipt](gui/cloud-verified.png) · [Imported results](gui/cloud-results.png) |
+| Separate cancellation & retry branch | [Cancel job](gui/cloud-cancel.png) · [Review retry](gui/cloud-retry.png) |
+
+#### Resource, timeout, and transfer caveats
+
+- **Headless worker vs. operator:** The remote Linux container runs the headless worker only (no GUI dependencies); setup, review, approval, and inspection stay in your local operator Workbench or CLI.
+- **Serial post-training phases & all-or-nothing timeout:** `train` uses up to **Learner workers** (`1` to `8` vCPUs), whereas checkpoint validation, evaluation, and reporting run serially on 1 vCPU while billing all allocated vCPUs. Keep **Saves and validation** set to **Periodic** or **Final only** when scaling workers. Because Batch runs with `maxRetryCount: 0` and `/tmp`-only checkpoints, hitting **Task limit (seconds)** or memory limits loses the attempt with no partial archive uploaded—test a shorter matching pilot first.
+- **64 MiB metadata, scratch & off-policy replay caps:** Each saved checkpoint repeats cumulative episode rows in `state.json` (flagged with an illustrative 2,500 B/record sensitivity estimate against the 64 MiB metadata cap on retrieval; actual size varies by layout), scratch estimates account for `2×` (or up to `3×` staged) output plus at least the 512 MiB default worker reserve, and off-policy algorithms save `replay.pkl.gz` in every checkpoint (which can exceed the 1 GB download cap at large buffer or checkpoint counts). Review save frequency (`checkpoint_every_episodes`) and warnings before spending; JunctionRL never changes your settings automatically.
+- **Transfer timeout & retries:** Downloads scale to `120 + ceil(size / 1,000,000)` seconds (non-resumable; near-1 GB archives need roughly 7 Mbps sustained). Use **Retry transfer** in **Batch history** (or a fresh nonexistent destination directory under an existing local parent in direct Python `BatchOperator.retrieve()`) without retraining.
+
+If an action fails, reopen **Batch history** before acting again. Do not reset or copy an uncertain journal to force a retry. Slurm remains available through offline ZIP export.

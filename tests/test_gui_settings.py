@@ -26,7 +26,8 @@ def test_operator_settings_and_restart(tmp_path):
         save(api, first, False, status=409)
         assert current["enabled"] is True
         assert not api.request("/batch-capabilities")["enabled"]
-        api.request("/batch/list", {}, status=404)
+        assert api.request("/batch/list", {})["jobs"] == []
+        api.request("/batch/submit", {}, status=404)
     with session(tmp_path, None) as preview:
         persisted = read(preview)
         assert persisted["enabled"] is True and persisted["limit"] == "5.25"

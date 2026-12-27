@@ -3,7 +3,7 @@
 from hashlib import sha256
 import json
 
-from .resources import (BATCH_MEMORY_MIB_PER_WORKER, WALL_TIME_LIMIT_SECONDS,
+from .resources import (BATCH_MEMORY_MIB_PER_WORKER, MAX_BATCH_SECONDS,
                         batch_machine, guard_arguments, review_resources)
 
 
@@ -75,6 +75,9 @@ def batch_files(workers: int, filename: str, script: str, *, resources=None) -> 
 
     if resources is None:
         resources = review_resources("batch", workers)
+    duration = resources.get("wall_time_limit_seconds")
+    if type(duration) is not int or not 1 <= duration <= MAX_BATCH_SECONDS:
+        raise ValueError("Invalid Batch task deadline.")
     run_command = _RUN_COMMAND.replace("__MOUNT_PATH__", _MOUNT_PATH).replace(
         "__INPUT_FILE__", filename
     ).replace("__RUN_SHA256__", sha256(script.encode("utf-8")).hexdigest()).replace(
@@ -91,7 +94,7 @@ def batch_files(workers: int, filename: str, script: str, *, resources=None) -> 
             }
         ],
         "computeResource": {"cpuMilli": 1000 * workers, "memoryMib": BATCH_MEMORY_MIB_PER_WORKER * workers},
-        "maxRunDuration": f"{WALL_TIME_LIMIT_SECONDS}s",
+        "maxRunDuration": f"{duration}s",
         "maxRetryCount": 0,
         "environment": {
             "variables": {

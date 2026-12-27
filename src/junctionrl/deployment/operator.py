@@ -15,7 +15,7 @@ import tarfile
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from . import budget, build_plan, evidence, journals
+from . import budget, build_plan, evidence, journals, readiness
 from ..experiments.algorithms import REGISTRY
 from ..experiments.receipts import _REQUIRED
 
@@ -41,6 +41,34 @@ def _validate(value, pattern, field):
     if not isinstance(value, str) or not re.fullmatch(pattern, value):
         raise ValueError(f"Invalid {field}")
     return value
+
+
+def account_digest(account):
+    """Keep the reviewed operator identity out of the durable job inputs."""
+    return _digest(_validate(account, r"[a-zA-Z0-9_.+][-a-zA-Z0-9._+]*@[a-zA-Z0-9.-]+", "operator account"))
+
+
+def _bound_account(review):
+    account = readiness.active_account()
+    if account_digest(account) != review["account_sha256"]:
+        raise ValueError("Google Cloud account changed. Reconnect to the reviewed account.")
+    return account
+
+
+def _check_submission(review):
+    if not review.get("account_sha256"):
+        raise ValueError("Prepare a new review with the active Google Cloud account.")
+    account = _bound_account(review)
+    job = review["job"]
+    target = dict(project=review["project"], region=review["region"], bucket=review["bucket"],
+                  service_account=job["allocationPolicy"]["serviceAccount"]["email"],
+                  image=job["taskGroups"][0]["taskSpec"]["runnables"][0]["container"]["imageUri"])
+    workers = json.loads(review["files"]["plan.json"])["workers"]
+    report = readiness.check(target, workers=workers)
+    if (report.get("ready") is not True or report.get("account") != account
+            or report.get("target") != target):
+        raise ValueError("Batch readiness changed. Check the reviewed account, resources and target again.")
+    return account
 
 
 def _gcloud():
@@ -118,8 +146,9 @@ def _check_task(task, row, documents, payloads):
 
 
 def _check_results(inputs, documents, hashes, payloads=None):
+    recipe = json.loads(inputs["plan.json"])
     if "sweep.json" in inputs:
-        plan = json.loads(inputs["plan.json"])["resolved"]
+        plan = recipe["resolved"]
         summary = documents.get("summary.json")
         if documents.get("sweep.json") != plan or not isinstance(summary, dict):
             raise ValueError("Missing or mismatched sweep results")
@@ -138,10 +167,12 @@ def _check_results(inputs, documents, hashes, payloads=None):
                 reported = task["id"] in evaluated
                 if reported:
                     evidence.check_report_checksums(prefix, documents, hashes)
+                evidence.check_worker_runtime(recipe, prefix, documents)
                 evidence.check_training_evidence(task["config"], prefix, documents, histories, hashes, reported=reported)
     else:
         evidence.check_report_checksums("", documents, hashes)
-        config = json.loads(inputs["plan.json"])["resolved"]
+        config = recipe["resolved"]
+        evidence.check_worker_runtime(recipe, "", documents)
         histories = _check_training(config, "", documents, payloads or set(), require_scores=True)
         evidence.check_training_evidence(config, "", documents, histories, hashes, reported=True)
 
@@ -416,20 +447,17 @@ class BatchOperator:
         return allowance(self.workspace, history[-1], history[:-1])
 
     def prepare(self, config, *, project, region, bucket, image, service_account,
-                workers=1, definition_id=None, variant=None, resources=None):
+                workers=1, definition_id=None, variant=None, resources=None, account=None):
         """Prepare the first attempt and return the exact inputs for operator review."""
-        _validate(project, r"[a-z][a-z0-9-]{4,28}[a-z0-9]", "project ID")
-        _validate(region, r"[a-z]+-[a-z]+[0-9]+", "region")
-        _validate(bucket, r"[a-z0-9][a-z0-9_-]{1,61}[a-z0-9]", "bucket")
-        _validate(service_account, r"[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com", "service account")
-        _validate(image, r"[a-z0-9-]+\.pkg\.dev/(?:[a-z0-9_-]+/){2,}[a-z0-9_.-]+@sha256:[0-9a-f]{64}", "image digest")
+        readiness.validate_target(dict(project=project, region=region, bucket=bucket,
+                                       service_account=service_account, image=image))
         if definition_id is not None or variant is not None:
             _validate(definition_id, r"[a-zA-Z0-9_.:-]{1,128}", "definition ID")
             if type(variant) is not int or variant < 1 or "tasks" in config:
                 raise ValueError("Select a one-based variant of an explicit study")
         options = {} if resources is None else resources
         if not isinstance(options, dict) or options.keys() - {
-            "estimated_wall_seconds", "estimated_output_bytes", "minimum_free_bytes",
+            "estimated_wall_seconds", "estimated_output_bytes", "minimum_free_bytes", "wall_time_limit_seconds",
         }:
             raise ValueError("Invalid resource estimates or reserve.")
         files = build_plan(config, target="batch", workers=workers, **options)
@@ -440,6 +468,8 @@ class BatchOperator:
         job["allocationPolicy"]["serviceAccount"]["email"] = service_account
         review = dict(job_id=uuid4().hex, project=project, region=region, bucket=bucket,
                       files=files, job=job, definition_id=definition_id, variant=variant)
+        if account is not None:
+            review["account_sha256"] = account_digest(account)
         with self._db() as db:
             if self._read(db):
                 raise ValueError("This job already exists. Reopen the journal.")
@@ -503,16 +533,18 @@ class BatchOperator:
                        (json.dumps(receipt), receipt["review"]["attempt"]))
         return receipt
 
-    def _call(self, review, *args):
+    def _call(self, review, *args, timeout=120, account=None):
         command = _gcloud() if self.run is None else "gcloud"
+        if self.run is None and review.get("account_sha256"):
+            args = (*args, "--account=" + (account or _bound_account(review)))
         return (subprocess.run if self.run is None else self.run)(
             [command, *args, "--project=" + review["project"], "--quiet"],
-            check=True, capture_output=True, text=True, timeout=120
+            check=True, capture_output=True, text=True, timeout=timeout
         ).stdout
 
-    def _job(self, review, action, *args):
+    def _job(self, review, action, *args, account=None):
         return self._call(review, "batch", "jobs", action, review["attempt"],
-                          "--location=" + review["region"], "--format=json", *args)
+                          "--location=" + review["region"], "--format=json", *args, account=account)
 
     @_exclusive
     def submit(self, approved_sha256):
@@ -535,8 +567,10 @@ class BatchOperator:
                 (root / name).write_bytes(data.encode("utf-8"))
             job = root / "job.json"
             job.write_text(json.dumps(review["job"]), encoding="utf-8")
+            account = None
             if self.run is None:
                 _gcloud()
+                account = _check_submission(review)
             # Commit exposure before the first possible transfer, including uncertain outcomes.
             budget.reserve(self.workspace, review, digest, approved_sha256, unstaged=True)
             self._update(receipt, state="STAGING", approved_sha256=approved_sha256,
@@ -545,13 +579,15 @@ class BatchOperator:
                 budget.recheck(self.workspace, digest, approved_sha256, start_staging=True)
                 self._call(review, "storage", "cp", "--if-generation-match=0",
                            *(str(root / name) for name in review["files"]),
-                           f"gs://{review['bucket']}/runs/{review['attempt']}/")
+                           f"gs://{review['bucket']}/runs/{review['attempt']}/", account=account)
+                if account is not None:
+                    _bound_account(review)
                 self._update(receipt, state="SUBMISSION_UNKNOWN")
                 budget.recheck(self.workspace, digest, approved_sha256)
             except (OSError, subprocess.SubprocessError, ValueError):
                 self._update(receipt, state="FAILED", failure="staging")
                 raise
-            self._job(review, "submit", "--config=" + str(job))
+            self._job(review, "submit", "--config=" + str(job), account=account)
         return self._refresh()
 
     @_exclusive
@@ -584,11 +620,14 @@ class BatchOperator:
         receipt = self.current()
         if not receipt or receipt["review"]["attempt"] != attempt or receipt["state"] not in _ACTIVE:
             raise ValueError("Only the current active attempt can be cancelled")
+        account = None
         if self.run is None:
             _gcloud()
+            if receipt["review"].get("account_sha256"):
+                account = _bound_account(receipt["review"])
         self._update(receipt, state="CANCEL_UNCERTAIN", cancel_outcome="unknown")
         try:
-            self._job(receipt["review"], "cancel")
+            self._job(receipt["review"], "cancel", account=account)
         except (OSError, subprocess.CalledProcessError):
             self._update(receipt, state="CANCEL_FAILED", cancel_outcome="command failed")
             raise
@@ -599,29 +638,73 @@ class BatchOperator:
         """Bind the download to the exact generation whose stored size was checked."""
         try:
             raw = self._call(review, "storage", "objects", "describe", uri, "--raw", "--format=json")
-            info = json.loads(raw)
-            size, generation = str(info["size"]), str(info["generation"])
-        except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, RecursionError):
+            info = json.loads(raw, object_pairs_hook=_unique_json_object)
+            if not isinstance(info, dict) or ("bucket" in info and info["bucket"] != review["bucket"]) or (
+                    "name" in info and uri != f"gs://{review['bucket']}/{info['name']}"):
+                raise ValueError("Unexpected archive identity")
+        except (OSError, subprocess.SubprocessError, TypeError, ValueError, RecursionError):
             raise ValueError("Cannot verify archive size and generation") from None
+        return self._archive_metadata(info)
+
+    @staticmethod
+    def _archive_metadata(info):
+        size, generation = str(info.get("size")), str(info.get("generation"))
         if not all(re.fullmatch(r"[1-9][0-9]{0,19}", field) for field in (size, generation)):
             raise ValueError("Invalid archive size or generation")
         if int(size) > MAX_DOWNLOAD_BYTES:
             raise ValueError("Archive exceeds transfer limit")
         return generation, int(size)
 
-    @_exclusive
-    def retrieve(self, attempt, archive, destination):
-        """Fetch a successful run's archive into a fresh directory. Record its digest and source version."""
-        _validate(archive, r"artifacts-[0-9a-f]{32}\.tar\.gz", "archive name")
+    def _successful_attempt(self, attempt):
         receipt = self.current()
         if not receipt or receipt["review"]["attempt"] != attempt or receipt["state"] != "SUCCEEDED":
             raise ValueError("Select the current successful attempt")
+        _validate(attempt, r"jr-[0-9a-f]{32}", "attempt")
+        _validate(receipt["review"]["bucket"], r"[a-z0-9][a-z0-9_-]{1,61}[a-z0-9]", "bucket")
+        return receipt
+
+    @_exclusive
+    def archives(self, attempt):
+        """Discover candidate objects only. Content verification happens during retrieval."""
+        review = self._successful_attempt(attempt)["review"]
+        prefix = f"runs/{attempt}/"
+        uri = f"gs://{review['bucket']}/{prefix}artifacts-*.tar.gz"
+        try:
+            raw = self._call(review, "storage", "objects", "list", uri, "--raw",
+                             "--format=json(bucket,name,generation,size)", "--limit=101")
+            rows = json.loads(raw, object_pairs_hook=_unique_json_object)
+        except (OSError, subprocess.SubprocessError, TypeError, ValueError, RecursionError):
+            raise ValueError("Cannot list result archives. Check object listing permission and output path.") from None
+        if not isinstance(rows, list) or len(rows) > 100:
+            raise ValueError("Expected a list of at most 100 result archives")
+        results = {}
+        for row in rows:
+            if (not isinstance(row, dict) or row.get("bucket") != review["bucket"]
+                    or not isinstance(row.get("name"), str) or not row["name"].startswith(prefix)):
+                raise ValueError("Unexpected result archive location")
+            archive = _validate(row["name"][len(prefix):], r"artifacts-[0-9a-f]{32}\.tar\.gz", "archive name")
+            if archive in results:
+                raise ValueError("Ambiguous result archive")
+            generation, size = self._archive_metadata(row)
+            results[archive] = dict(archive=archive, generation=generation, size=size)
+        return [results[key] for key in sorted(results)]
+
+    @_exclusive
+    def retrieve(self, attempt, archive, destination, *, generation=None):
+        """Fetch a successful run's archive into a fresh directory. Record its digest and source version."""
+        _validate(archive, r"artifacts-[0-9a-f]{32}\.tar\.gz", "archive name")
+        receipt = self._successful_attempt(attempt)
         review = receipt["review"]
         uri = f"gs://{review['bucket']}/runs/{attempt}/{archive}"
         root = Path(destination)
-        generation = expected_size = None
-        if self.run is None:
-            generation, expected_size = self._object_version(review, uri)
+        expected_size = None
+        if generation is not None:
+            _validate(generation, r"[1-9][0-9]{0,19}", "archive generation")
+        if self.run is None or generation is not None:
+            current, expected_size = self._object_version(review, uri)
+            if generation is not None and current != generation:
+                raise ValueError("Archive generation changed. Refresh the archive list before retrieval.")
+            generation = current
             uri = f"{uri}#{generation}"
             if shutil.disk_usage(root.parent).free < expected_size:
                 raise ValueError("Insufficient space for archive download")
@@ -635,7 +718,8 @@ class BatchOperator:
             # Existing injected transports only implement plain cp. The SDK
             # must preserve stored bytes even for objects tagged as gzip.
             flags = ("--do-not-decompress",) if expected_size is not None else ()
-            self._call(review, "storage", "cp", uri, str(path), *flags)
+            timeout = 120 + ((expected_size or 0) + 999_999) // 1_000_000
+            self._call(review, "storage", "cp", uri, str(path), *flags, timeout=timeout)
             size = path.stat().st_size
             if not 0 < size <= MAX_DOWNLOAD_BYTES or expected_size not in (None, size):
                 raise ValueError("Downloaded archive size is outside the verified bounds")
@@ -643,5 +727,6 @@ class BatchOperator:
             if receipt.get("archive_sha256", digest) != digest:
                 raise ValueError("Result archive differs from the previous retrieval")
             path.rename(root / archive)
-            self._update(receipt, archive_sha256=digest, archive=archive, archive_generation=generation)
+            self._update(receipt, archive_sha256=digest, archive=archive,
+                         archive_generation=generation, archive_size=size)
         return root / archive

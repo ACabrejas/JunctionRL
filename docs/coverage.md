@@ -28,6 +28,7 @@ Module names below are relative to `junctionrl`. For example, `junction_env` cor
 
 | Operation and manual chapter | Modules | Acceptance check |
 | --- | --- | --- |
+| [Connect a user-owned Batch worker](batch-worker.md) | `gui.cloud_session`, `deployment.readiness` | `test_batch_worker064.py`, `test_cloud_readiness064.py`, `test_batch_workload064.py`, `test_cloud_operator064.py`, `test_batch_archive064.py`, `test_import_evidence064.py` use local fixtures to check the worker contract, project checks, workload, transfer and import |
 | [Choose traffic and score saved checkpoints](experiments-runner.md) | `experiments.seeds`, `experiments.validation_schedule`, `experiments.scoring`, `experiments.supplemental`, `gui.score_actions` | `test_seed_resolution063.py`, `test_validation_schedule063.py`, `test_scoring063.py`, `test_supplemental063.py`, `test_scheduled_evidence.py`, `test_sparse_reporting063.py`, `test_cli063.py`, `test_gui_schedule.py` cover matched traffic, recovery, approved selections and evidence |
 | [Check measurement costs](performance.md) | `_vehicle_sampling` | `test_vehicle_sampling.py`, `test_scoring_measurements.py` check same-tick fallback, lane order, partial decisions, reward dependencies and skipped vehicle queries |
 | [Operate an approved study](study.md) | `study`, `study_catalog`, `study_results` | `test_study.py`, `test_study_catalog.py`, `test_study_results.py`, `test_gui_inspect.py` check discovery, approval, coverage and paired comparisons |
@@ -60,6 +61,20 @@ Start with `study.preview` when a comparison changes size. The optional `seedPol
 Saving a checkpoint provides a recovery point. Scoring it costs one simulation per validation draw unless a matching score is already available. Follow `experiments.validation_schedule` to see which saved models qualify, then `experiments.scoring` for the individual scores. A rollout can finish beyond a requested boundary. The report uses the completed episode number so a model that crosses two boundaries appears once.
 
 `test_scheduled_evidence.py` checks that every planned score is present when the retained models are available. A portable report can check the listed scores and final measurements. It cannot independently reconstruct a missing model inventory. `test_cli063.py` covers the separate approval required to score trusted local models later.
+
+## Trace a Google Batch attempt
+
+Start with the [worker build](batch-worker.md). The worker needs the release used to prepare the job. A registry tag can move, so check the image digest in the review before approving a run.
+
+Follow the selected variant from `study.batch` through `deployment.study` and `gui.batch`. The Workbench and the command line use the same attempt journal. A provider call and a spending approval have different effects. For instance, a researcher can check an existing job or cancel it with spending disabled.
+
+If a response is lost, inspect the current attempt before considering another submission. Check the archive generation and checksum separately from the training evidence. An intact download can still contain results from the wrong study. The [deployment guide](deployment.md) describes recovery and the [spending guide](cloud-budget.md) explains the gross estimate.
+
+### Check the worker separately
+
+The manual **Tests** workflow offers a `worker` check for a release revision. It builds the default Linux AMD64 CPU image, checks its revision label and installed version, and runs `examples/verify_container.py` against that image ID. The verifier exercises a disposable local workload. The job records the image ID in its summary and skips uploading the run. The `docker` option also uploads the example run for inspection.
+
+This check covers the default TraCI worker on the runner. An operator still needs to verify their own image and registry digest. An online submission would also depend on the project's permissions, quota, network and storage. Neither check submits a Batch job.
 
 ## Public commands
 
@@ -201,6 +216,7 @@ For a checkout check, unset `JUNCTIONRL_GUI_INSTALLED` and set `JUNCTIONRL_GUI_S
 |---|---|
 | Can I save, repair, reopen and transfer the same study? | `gui-journeys.cjs`, `gui-authoring.cjs`, `gui-operator.cjs` |
 | Does approval apply to this attempt, including after a lost reply? | `gui-execution.cjs`, `gui-study.cjs`, `gui-batch.cjs` |
+| Can an operator connect from a normal session, review one variant and return to its verified results? | `gui-cloud.cjs` exercises this route with a simulated provider. |
 | Can I trace a comparison or a correction back to verified evidence? | `gui-evidence.cjs`, `gui-analysis.cjs`, `gui-research.cjs` |
 
 These suites exercise temporary workspaces and simulated operations. They cannot establish live provider behaviour, the effectiveness of a trained controller or usability by a particular person. See [troubleshooting](troubleshooting.md) if your own observations differ.

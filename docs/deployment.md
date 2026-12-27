@@ -9,14 +9,14 @@ Start with a small experiment that works locally. You can export a bundle and in
 | Goal | How to start | What changes |
 | --- | --- | --- |
 | Inspect files for Batch or Slurm | In the study review, choose **Export deployment plan**. | Prepare and download a ZIP locally. No scheduler receives a request. |
-| Review a Batch attempt | Launch with `--batch-preview` and choose **Review Batch…**. | Save a receipt and estimate locally. **Batch history** shows saved observations. |
-| Operate an authorised Batch job | Launch with `--batch-live` in the same workspace. | Explicit actions can contact Google Cloud. Each submission requires spending permission, allowance and confirmation. |
+| Review a Batch attempt offline | Launch with `--batch-preview` and choose **Review Google Batch**. | Save a local receipt. No account connection or submission is possible. |
+| Operate an authorised Batch job | Start normally, open **Settings → Cloud** and choose **Connect Google Cloud**. | Check readiness, review one variant and approve each attempt individually. Spending starts off. |
 
-Choose at most one Batch flag per launch. **Simulation** appears in tests with a substitute provider. For local training from recorded requests, see [offline learning](batch-learning.md).
+The ordinary Workbench starts disconnected. `--batch-live` remains available for compatibility. The flag alone grants no approval and cannot bind a new job to an account. Choose at most one Batch flag. **Simulation** appears in tests with a substitute provider. For local training from recorded requests, see [offline learning](batch-learning.md).
 
 ## Prepare a bundle
 
-For offline export, install `junctionrl[deploy]==0.6.3` in the planning environment. The worker checks the exact release recorded in `plan.json`. Install `junctionrl[experiment]==0.6.3` on the worker for CPU training, or `junctionrl[advanced]==0.6.3` when the plan requires `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
+For offline export, install `junctionrl[deploy]==0.6.4` in the planning environment. The worker checks the exact release recorded in `plan.json`. Install `junctionrl[experiment]==0.6.4` on the worker for CPU training, or `junctionrl[advanced]==0.6.4` when the plan requires `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
 
 From a source checkout with the installed commands, prepare separate bundles for the two matched variants.
 
@@ -37,7 +37,7 @@ files = build_plan(variant, target="slurm")
 print(files["plan.json"])
 ```
 
-The training route runs one variant serially with one worker. It runs train, validate-checkpoints, evaluate and report in order, with the same `results` directory. The matched examples use learner seeds 11, 12 and 13, training traffic 101 through 106, validation 23 and evaluation 24 and 25. Check these ordered lists in both plans and again in the returned manifests. A common traffic seed across variants is deliberate.
+One training variant runs train, validate-checkpoints, evaluate and report in order in the same `results` directory. Training defaults to one worker. Batch accepts `--workers N` up to the smaller of eight and the learner count. This parallelises independent learner seeds on one VM. Slurm training stays serial. The matched examples use learner seeds 11, 12 and 13, training traffic 101 through 106, validation 23 and evaluation 24 and 25. Check the ordered lists in both plans and again in the returned manifests.
 
 ### Review seeds and scoring work
 
@@ -45,7 +45,9 @@ For a Workbench study, export the reviewed variant after resolving seeds. Check 
 
 Saving a model for recovery and scoring it on validation traffic are separate choices. For a training YAML, `validation.history.mode` can be `final`, `periodic` or `all`. If omitted, the checkpoint stage scores every saved model. For periodic history, `validation.history.every_episodes` must be a multiple of `training.checkpoint_every_episodes`. Check the actual saved episode numbers. A rollout can cross several thresholds before one model is saved. Include the final model once. Held-out evaluation still uses the final model.
 
-For example, one learner with 1,500 episodes saved exactly every five episodes retains 300 models. Scoring every 50 episodes on three validation seeds yields 90 model and traffic pairs. Reusing three final validation results leaves 87 additional simulations. Budget time for those simulations, evaluation, reporting and archive publication. Allow storage for **all** retained models and recordings. Shorter validation history does not shrink the checkpoint inventory. Review a fresh gross estimate and approval after changing schedules or seeds.
+As a workload calculation, one learner with 1,500 episodes saved exactly every five episodes retains 300 models. Scoring every 50 episodes on three validation seeds yields 90 model and traffic pairs. Reusing three final validation results leaves 87 additional simulations. Budget time for those simulations, evaluation, reporting and archive publication. Allow storage for **all** retained models and recordings. Shorter validation history does not shrink the checkpoint inventory. Review a fresh gross estimate and approval after changing schedules or seeds.
+
+**Check retrieval feasibility before paying for that workload.** Each checkpoint state repeats earlier episode records. In this example, 5 + 10 + … + 1,500 gives 225,750 records, leaving less than 298 bytes per record within the 64 MiB metadata limit even before reports and other metadata. A successful remote run can exceed the verifier's limits. Measure a comparable run, including the retained state files. Off-policy training can also store a replay buffer at every checkpoint. Shorter validation history alone cannot fix these limits. Review checkpoint spacing, study design or a separately authorised transfer route before submission. Never silently discard evidence.
 
 For a small collection sweep save this as `pair.json`.
 
@@ -71,7 +73,7 @@ JSON sweeps use the core sweep planner, including its count-based seed allocatio
 - Inspect `plan.json` for the package version, required extra, worker count, input digest and resolved settings. Confirm the expected tasks and resources. Keep `run.sh`, `plan.json` and the selected `config.yaml` or `sweep.json` together with unchanged UTF-8 bytes and LF endings. Regenerate the bundle for scientific changes.
 - Review scripts before execution. Their SHA-256 checks detect accidental changes to the plan and input. They cannot authenticate a script from another person. Use trusted inputs and pinned software. Keep passwords, keys and tokens out of all bundle files.
 - The worker checks package version, resolved settings, seeds and a fresh output path before it starts. The recipes require CPU settings. The exporter cannot verify scheduler policy, memory sufficiency, model convergence, dependencies, or all simulator-specific settings. Linux sweeps default to headless TraCI. These recipes do not provide Windows-only replay or counterfactual generation.
-- The templates request a 15-minute Batch task timeout or a 15-minute Slurm allocation. Allow for staging and final copies. Provisioning, teardown and retained storage can extend beyond the Batch timeout. If spending is prohibited, stop at local preview.
+- The default task limit is 900 seconds. For Batch set `--wall-time-limit-seconds` from 1 to 1,209,600 or pass `wall_time_limit_seconds` to `build_plan`. Slurm keeps 15 minutes. Include every phase through archive publication. Provisioning, queueing, teardown and retention have separate cost and time implications. Check current [Batch limits](https://docs.cloud.google.com/batch/quotas) and local policy.
 
 ## Check the worker backend
 
@@ -79,7 +81,7 @@ The worker environment determines how SUMO starts. Exporting a plan on Windows d
 
 | Where the job runs | What selects the backend |
 | --- | --- |
-| Docker | The supplied CPU image sets `RL_TSC_BACKEND=traci`. The container verification example checks for `traci` in the training manifest. |
+| Docker | The [worker build guide](batch-worker.md) defaults to `RL_TSC_BACKEND=traci`. The optional `JUNCTIONRL_BACKEND=libsumo` build selects the Linux headless backend. Verify the intended backend in the resulting manifest. |
 | Google Cloud Batch | The generated task sets thread limits and a run ID. It leaves backend selection to the image. Check the exact image digest and its environment before approval. |
 | Slurm | The supplied script uses `env -i` for the workload. Exporting a variable in the submission shell will not override the Linux default. Review any custom environment with the cluster operator. |
 | Colab | The optional [notebook workflow](cloud.md#prepare-the-optional-colab-workflow) explicitly passes `traci` to the training subprocess. Leave installation and execution disabled for offline review. |
@@ -94,45 +96,50 @@ Hosted Colab remains unverified. [Runtime availability and lifetime vary](https:
 
 ### What has been tested
 
-The automated checks use simulated provider responses for spending controls and submission. They cannot establish live permissions, prices or available credit. An earlier Windows build (`856dc61`) ran one live collection in London. It collected four transitions in 12 simulated seconds and verified the downloaded archive after reconnecting. That exercise covered one successful Python submission. That result covers neither browser submission nor the current training workflow.
+The 0.6.4 provider checks simulate responses. They leave Linux image execution, registry handoff, live Batch training, throughput and charges unverified. Check the release verification record for separate container evidence. An earlier Windows build (`856dc61`) ran one Python collection in London. It collected four transitions in 12 simulated seconds and verified the downloaded archive after reconnecting. This historical collection provides no evidence of browser submission or training speed.
 
 ### Choose the operating mode
 
-The ordinary Workbench lets you inspect the workspace spending settings and export ZIP files. To review one job offline, install the GUI extra and start a preview session in a trusted private workspace.
+Install the GUI extra and open a trusted, private workspace. This command starts disconnected with setup and offline export available.
 
 ```sh
-junctionrl-gui --workspace my-study --batch-preview
+junctionrl-gui --workspace my-study
 ```
 
-Choose **Review Batch** for one CPU training variant, then **Prepare review**. Check the ordered seeds, worker identity, image digest, resource request and reviewed files. In `plan.json`, inspect `resources.minimum_free_bytes` and the warnings. Allow room on worker scratch for inputs, results and the compressed archive together. The free-space guard cannot predict final output size. The journal stays under the workspace's `batch` directory. Preview cannot contact Batch or check permissions, prices or credit balances. For the single 12-second **collection** example, use the [Python operator](#track-a-single-batch-job-from-python). The GUI training variant is a different workload and needs its own approval.
+Choose **Export deployment plan** to inspect a ZIP. To exercise a job review with all provider calls disabled, launch with `--batch-preview` in a separate session. A local preview cannot become a live approval. The journal stays under the workspace's `batch` directory. The [Python example](#track-a-single-batch-job-from-python) prepares a separate 12-second collection.
 
 For the offline exercise, stop here. The remaining operator instructions apply to separately authorised deployments.
 
 ### Approve a live attempt
 
-Check the project, access and costs described below. Use a trusted machine and keep the loopback server private. An authorised operator can start the Workbench with `junctionrl-gui --workspace my-study --batch-live`. This session uses the active Google Cloud CLI account on the server. The flag permits provider commands for this session. It leaves the workspace spending choice unchanged. A session started with `--batch-preview` always stays offline.
+Before connecting, check [project access](#check-your-access-before-staging-files), build and verify the [CPU worker](batch-worker.md), and confirm who pays for the project and related storage. Use a trusted machine and keep the loopback server private.
 
-1. Open the saved review and check the target, attempt ID, gross estimate before credits, assumptions and remaining allowance. Follow the [spending controls](cloud-budget.md) to save a positive limit and enable spending only when authorised.
-2. Reopen the receipt after saving settings. Choose **Review live submission…**. Verify the resources and charges, enter the full attempt ID including `jr-`, confirm your authority and select **Submit live job**. Each attempt needs separate approval. The operator checks allowance before staging and permission again before requesting the job.
-3. After a disconnect, reopen **Batch history** in the same workspace. Check the attempt ID and time of the last provider observation. Use **Refresh status** on the original attempt. Never resubmit to resolve an uncertain status.
+1. In **Settings → Cloud**, enter the project ID, region, bare bucket name, VM service account email and full Artifact Registry image reference ending in `@sha256:` plus 64 lowercase hex digits. **Connect Google Cloud** uses the server's existing CLI sign-in. Check the displayed account and project. Run **Check readiness** and resolve blockers. **Change project** or **Disconnect** leaves remote jobs intact.
+2. In **Review & jobs**, choose **Review Google Batch** for one variant. **Set up Cloud** returns you to the draft if needed. Check ordered seeds and schedules. Use **Edit resources** to set workers, task limit, estimates and scratch reserve. Choose **Prepare review**. Inspect `plan.json` → `resources.workload` for training, checkpoint validation and held-out work. Simulated seconds cannot predict elapsed time. Include scratch for inputs, retained output and a simultaneous compressed copy, plus space at the destination. Free-space checks cannot guarantee completion.
+3. Use **Update estimate** for the whole attempt before credits. Follow the [spending controls](cloud-budget.md) to set the workspace allowance and enable spending only with authority. Choose **Review submission** and recheck the account, image, resources, attempt ID, prior commitments and remaining allowance. Use **Back to review** to change anything. Give fresh consent for this exact attempt before **Confirm and submit**. The operator checks readiness for the requested allocation before reserving the estimate and checks permission again before submission.
+4. After a disconnect, open **Batch history** in the same workspace. **Reconnect** with the original account and target. Match the attempt ID and last provider observation, then **Refresh status**. **View logs** opens Google Cloud separately. Resolve an uncertain reply against the original ID.
 
-Turning spending off blocks new submissions and retries. Existing jobs and stored files can still incur charges. To stop active work, choose **Cancel attempt…**, enter the exact attempt ID, acknowledge the risk of losing work and confirm cancellation. Refresh until the scheduler reports a terminal state. See [recovery by receipt state](cloud-budget.md#approval-and-recovery) before preparing a replacement.
+Turning spending off blocks submissions and retries. Existing jobs and storage can still incur charges. To stop active work choose **Cancel job**, confirm its ID and refresh until terminal. Cancellation can lose scratch data. **Review retry** starts a new attempt from the beginning with a new estimate and consent. Before replacing any interrupted upload, check for an active writer and staged objects. See [recovery by receipt state](cloud-budget.md#approval-and-recovery).
 
-After `SUCCEEDED`, find the exact `artifacts-<32 lowercase hex digits>.tar.gz` basename in that attempt's logs. The suffix is independent of the job ID. **Retrieve and verify** transfers the archive to the server workspace and can incur charges. Once the archive is verified locally, save your draft before choosing **Import evidence…**. Choose **Trust and import** only if you trust the source. It leaves models unopened. Check collection sweeps directly using the [cleanup checklist](#clean-up-one-attempt).
+After `SUCCEEDED`, choose **Find archive**. Only the approved attempt prefix is searched. If nothing matches, inspect the logs and permissions. For multiple matches, select the exact object after checking its identity. Review the size, generation, storage and network charges before **Retrieve and verify**. **Retry transfer** uses the same attempt after interruption. Check the receipt digest before **Open verified results**. Save your draft and grant explicit trust only for a known source. Import leaves models unopened. Check collection sweeps separately using the [cleanup checklist](#clean-up-one-attempt).
 
 ### Check your access before staging files
 
 For a real deployment, install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and open a fresh terminal. On Windows, ensure `gcloud.cmd` is on PATH. Keep account credentials out of forms, bundles and journals.
 
-Check the active identity with `gcloud auth list --filter=status:ACTIVE`. Follow your site's sign-in procedure if needed. Confirm billing and enabled services with the project administrator. A billing link alone gives no information about the remaining credits, expiry or eligible services.
+Check the active identity with `gcloud auth list --filter=status:ACTIVE`. Use the site's sign-in procedure for a single active email account. Remove token, credential file and impersonation overrides before connecting. If the [CLI configuration lookup](https://docs.cloud.google.com/sdk/gcloud/reference/config/get) cannot verify that `auth/credential_file_override` is unset, connection is blocked. The application binds a digest of the active identity to the review and pins the account and project on the corresponding provider commands. For legacy unbound receipts, verify the active CLI identity before recovery. A new submission needs a fresh account-bound review.
+
+Readiness uses read-only CLI metadata. The operator needs visibility of billing linkage, enabled APIs, worker identity, bucket metadata, image digest, Compute region and project quotas. If service listing or image inspection fails, check Service Usage and Container Analysis access too. A failed or unknown required check blocks submission. A missing global CPU limit in otherwise valid quota data does not establish unlimited capacity. The initial check uses the default allocation. Submission rechecks the selected VM size. Resolve advisory unknowns separately with the project administrator, including effective IAM, object access, network, disk, scheduling capacity, image compatibility, credits and rates. Billing linkage cannot establish credit eligibility, expiry or available balance.
 
 ### Prepare the project and worker
 
-Use an authorised project with billing, Batch, Compute Engine and Logging enabled. Prepare a private Cloud Storage bucket, a supported region, and a Linux x86-64 CPU image in a registry accessible from that region. The image needs the matching package, its dependencies, Python on PATH, `/bin/sh`, `cp`, `cat`, `mkdir`, `mktemp`, `tar` and gzip. The recipe overrides the image entrypoint. Choose a VM environment supporting Docker and Cloud Storage FUSE. Keep these instructions separate from personal Drive storage.
+Use your own authorised project with billing and the Batch, Compute Engine, Logging, Cloud Storage and Artifact Registry APIs enabled. Prepare a private Cloud Storage bucket, supported region and Linux AMD64 CPU image. Follow the [worker guide](batch-worker.md) from matching release source through private registry digest handoff. Provisioning and pushing require separate permission and may incur charges. Use a VM environment supporting Docker and Cloud Storage FUSE. Personal Drive storage cannot serve as the staging bucket.
 
-Use a dedicated VM service account. Grant Batch Agent Reporter and Logs Writer on the project, object read and write permissions scoped to the staging bucket, and Artifact Registry Reader for a private image. The operator needs job creation, permission to act as that account, and access for staging and retrieval. Check [Batch prerequisites](https://docs.cloud.google.com/batch/docs/get-started) and [storage mounts](https://docs.cloud.google.com/batch/docs/create-run-job-storage) against local policy.
+Keep the registry publisher separate from the operator and worker. Use a dedicated VM service account with Batch Agent Reporter and Logs Writer on the project, the required object read, list and write access scoped to the bucket, and Artifact Registry Reader on the image repository. The operator needs Batch create, describe and cancel access, permission to act as that worker, object staging, listing and retrieval rights, and log viewer access to inspect logs. Check [Batch prerequisites](https://docs.cloud.google.com/batch/docs/get-started) and [storage mounts](https://docs.cloud.google.com/batch/docs/create-run-job-storage) against local policy.
 
-The template requests a standard E2 VM with 2, 4 or 8 vCPUs and allocates one CPU and 3 GiB per worker. Automatic task retries are disabled. Check the single task's `maxRunDuration` and allow for startup, teardown and storage. Cancellation, timeout or VM loss can destroy scratch data before upload.
+The template requests a standard E2 VM with 2, 4 or 8 vCPUs and allocates one CPU and 3 GiB per worker. Automatic task retries are disabled. Check the single task's `maxRunDuration` and allow for startup, teardown and storage. Cancellation, timeout or VM loss can destroy scratch data before upload. Only training uses the parallel learner setting. Budget for the whole VM during sequential validation, evaluation, reporting and upload as well.
+
+The recipe leaves boot disk sizing to the provider. The 100 GB job storage ceiling guarantees no disk allocation. Confirm usable scratch after the OS and image. Allow for unpacked results, a simultaneous archive, temporary files and possible mount buffering. Check the much smaller [retrieval limits](#check-the-downloaded-results-before-cleanup) independently.
 
 ### Track a single Batch job from Python
 
@@ -168,9 +175,11 @@ Check the package version, files, target, worker limits and maximum duration. In
 
 ### Use the Python operator for an authorised deployment
 
-Use the same workspace for every variant and keep a separate journal for each logical job. If you omit `workspace`, the journal's parent directory holds the spending ledger. For a multi-variant training study, supply the shared `definition_id` and one-based `variant` to `prepare`. The operator trusts you to match each configuration to its definition. Without that reference, the ledger groups commitments by job ID, including its retries. Use the study interface when you want JunctionRL to select the variant from a validated definition.
+Use the same workspace for every variant and keep a separate journal for each logical job. If you omit `workspace`, the journal's parent directory holds the ledger. For multi-variant training, supply the shared `definition_id` and one-based `variant` to `prepare`. Without this reference, commitments are grouped by job ID including retries. The study interface selects a variant from a validated definition.
 
-1. Follow the [operator's spending controls](cloud-budget.md) to record the gross estimate and assumptions against `receipt["review_sha256"]`. This digest identifies the exact target, files and attempt.
+For a new live review, import `readiness` from `junctionrl.deployment`. Use `report = readiness.check(target, workers=workers)` with the five target fields from the example. Stop unless `report['ready']` is true and all advisory risks have been reviewed. In a fresh journal use `receipt = operator.prepare(study, **target, account=report['account'], workers=workers, resources={'wall_time_limit_seconds': 900})` with the agreed task limit. An offline journal cannot substitute for this review.
+
+1. Follow the [spending controls](cloud-budget.md) to record the gross estimate and assumptions for `receipt["review_sha256"]`. This digest covers the operator binding, target, files and attempt.
 2. Read `allowance = operator.budget()`. If `allowed` is false, inspect `reason`. Otherwise show the operator the review and the full allowance, including prior commitments. The approval digest is `allowance["approval"]`. It also covers the estimate and current settings.
 3. After explicit approval of that exact attempt, pass the saved approval digest to `operator.submit(approved_sha256=approved_digest)`. This action can incur charges. The review digest alone is insufficient. If approval has expired, present the current review and allowance again.
 
@@ -182,7 +191,7 @@ Use the same workspace for every variant and keep a separate journal for each lo
 | Did a timed-out submission start? | Call `refresh()` to query the recorded project, region and attempt. A failed query leaves the last observation unchanged. If `SUBMISSION_UNKNOWN` persists, reconcile with the operator of the project before taking any other action. |
 | Can I stop the current task? | Check the latest state and call `cancel(attempt)` with the reviewed attempt ID. Poll until the scheduler confirms the outcome. Cancellation may destroy checkpoints on scratch storage. |
 | Can I repeat an interrupted job? | After failure, cancellation or interrupted staging, `retry(attempt)` prepares a successor if spending is enabled, the remaining allowance is positive and prior commitments are known. It needs a fresh estimate and approval and starts from the beginning. For checkpoint recovery use the downloaded training directory as described below. |
-| How do I retrieve a successful result? | Call `retrieve(attempt, archive, destination)` with the exact archive basename from the logs and a new directory. The operator checks the attempt ID, reviewed files, zero exit code and gzip integrity. It records the SHA-256 digest and leaves the archive compressed. |
+| How do I retrieve a successful result? | Call `operator.archives(attempt)` and inspect each `archive`, `size` and `generation`. For a chosen row use `operator.retrieve(attempt, row['archive'], destination, generation=row['generation'])` with a new directory. Legacy callers can supply an exact basename from the logs. The real transport checks current metadata and pins the generation before copying. |
 
 Here `attempt` is the value of `receipt["review"]["attempt"]`. On Windows, make sure `gcloud.cmd` is on PATH. Keep the journal with the operator. Duplicate prevention applies within that journal. Starting a new journal or copying an earlier version of one can bypass those checks. A successful scheduler state alone gives no assurance about scientific completeness.
 
@@ -200,9 +209,9 @@ Keep one journal per logical job on a local disk. A second operator can read a j
 
 A complete report can still be missing the model required to reproduce it. The operator checks each learner’s checkpoint pointer and requires a model and state for every retained checkpoint. When a state records `model_sha256`, verification hashes the archived model bytes without loading the model. Older states can lack this digest. A matching hash cannot establish that the source is trustworthy. If you requested training recordings, it also checks for the expected recording files. For a sweep, the operator checks the plan, task receipts, collection episodes and evaluation reports. For a single training job it checks the validation files and report checksums, compares the manifest with the reviewed configuration and checks the held-out learners, reference controllers, traffic seed order and scheduled demand.
 
-After verification, reopen the receipt and match the bucket, attempt, `archive`, `archive_generation` and `archive_sha256`. The generation is a decimal string. Keep every digit. An absent or null generation means unknown for older receipts or unversioned test transports. A digest alone cannot identify which object version supplied the bytes. Once a generation is recorded, retrieving a different object or generation for that attempt is blocked.
+After verification, match the bucket, attempt, `archive`, `archive_size` in bytes, `archive_generation` and `archive_sha256`. Keep the generation as a decimal string with every digit. Older receipts may omit size or generation. An absent or null generation means unknown. A digest alone cannot identify which version supplied the bytes. Once recorded, changing the object or generation is blocked.
 
-The operator requires a known object size and generation before downloading. It checks free space, pins that generation and verifies the received length. It accepts up to 1 GB compressed and 4 GB expanded per archive, with at most 100,000 members and 64 MiB of parsed result metadata. The expanded limit includes tar headers and padding. Plan space for the archive and the evidence you intend to open. Track the total across jobs separately. If a job will exceed these limits, split the study before submission or arrange a separate reviewed transfer.
+Discovery accepts at most 100 matching objects. The operator checks known size, generation, free space and received length. The download timeout is 120 seconds plus one second per started decimal MB, up to 1,120 seconds. A full 1 GB needs over 7.1 Mbit/s sustained, plus margin for overhead. Allow further time for verification. An interrupted transfer restarts from the beginning and can incur repeat charges. For each direct Python retry, use the same attempt and generation with a new destination path under an existing local directory. Let the operator create the destination. Preserve the previous directory even if it appears empty. Limits per archive are 1 GB compressed, 4 GB expanded including tar headers and padding, 100,000 members and 64 MiB of parsed result metadata. Track aggregate storage separately. For larger studies, plan a split before submission or arrange a separate reviewed transfer.
 
 Keep the remote copy until you have checked a trusted local copy. File presence alone cannot establish that an episode is readable or that a model loads. Open the report, run [the report check](reports.md) and [inspect the recorded episodes](collection.md). If you need to reuse a model, check it in a compatible environment with the original package version. Only load models from a source you trust.
 
@@ -210,7 +219,7 @@ For a training archive with explicit validation history, verify `checkpoint-vali
 
 ### Bound an initial deployment
 
-Use a clean checkout and record its revision with the image build, for example `docker build --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" -t junctionrl:trial .`. Record the base image, installed dependency versions, local image ID and the pushed registry digest separately. The source revision label traces a build. The registry digest pins the exact image because base tags and package versions can change between builds.
+Record source revision, base image, installed dependencies, local image ID and pushed registry digest separately as described in the [worker guide](batch-worker.md). The registry digest pins the build even if dependencies change later.
 
 For the synthetic job above, allow one E2 standard VM with two vCPUs, a single worker requesting one CPU and 3 GiB, one 12-second simulated episode, no task retries and a 900-second task limit. The task limit excludes provisioning, retention and cleanup time. Before authorising any upload, estimate the cost of the VM, boot disk, image storage, bucket operations, retained output, logs and network transfers in the chosen region. Establish the applicable credits, expiry, maximum allowed charges and the person responsible for cleanup. Where spending is prohibited, stay with the offline preview even if you have credits.
 

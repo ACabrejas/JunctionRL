@@ -71,3 +71,35 @@
 #batchDialog header .job-row small{align-self:center}
 #batchDialog #batchQuote{margin-top:12px}
 #batchDialog .batchPlan span:last-child code{display:inline-block;max-width:100%}
+
+/* Keep identifiers readable and controls aligned without widening the dialog. */
+#batchDialog .batchGrid>div,#batchDialog .batchInputs>*{min-width:0}
+#batchDialog .batchInputs{align-items:end}
+#batchDialog .batchFull dd,#batchDialog code{overflow-wrap:anywhere}
+#batchDialog .batchFull dd{font-size:.875rem}
+#batchDialog .batchInputs label{align-content:end}
+#batchDialog .batchInputs input,#batchDialog select{min-height:42px}
+#batchDialog #batchForm>label{margin-top:14px}
+#batchDialog :is(#batchWorkerHelp,#batchDurationHelp){font-size:.9375rem;line-height:1.5}
+#batchDialog #batchTransfer{margin:16px 0;padding:16px;border:1px solid #b9d2d4;border-radius:10px}
+#batchDialog #batchCandidates{min-width:0}
+#batchDialog #batchLogs{font-weight:600;text-underline-offset:.18em}
+#batchDialog #batchCancel{color:#932c1b;border-color:#cb938c}
+#batchDialog #batchCancel:hover{background:#fff1ed}
+#batchDialog #batchActions:has(#batchCancel){gap:10px}
+#batchDialog #batchActions:has(#batchCancel) #batchCancel{margin-inline-start:8px}
+#batchDialog #batchMatch{min-height:44px}
+#batchDialog .batchResources h4{margin:14px 0 0}
+#batchDialog .batchResources .batchGrid{font-variant-numeric:tabular-nums}
+#batchDialog .batchFull code{white-space:normal}
+#batchDialog .job-body{scroll-padding-block:12px}
+#batchDialog .job-body details>summary{line-height:1.45}
+#batchDialog .job-body details>summary:focus-visible{outline-offset:3px}
+@media(max-width:560px){
+  #batchDialog .batchInputs{align-items:stretch}
+  #batchDialog .batchGrid{gap:12px}
+  #batchDialog #batchTransfer{padding:12px}
+  #batchDialog #batchActions{width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(132px,100%),1fr))}
+  #batchDialog #batchActions #batchCancel{margin-inline-start:0}
+  #batchDialog #batchActions button{height:100%;min-height:42px}
+}

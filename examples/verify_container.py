@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 from shutil import copytree
 import subprocess
 from tempfile import TemporaryDirectory
@@ -11,6 +12,28 @@ import time
 from uuid import uuid4
 
 EPISODES = 12
+
+
+def inspect_worker(image, backend, extra, revision):
+    """Resolve the local tag once so retagging cannot change the image under test."""
+    result = subprocess.run(["docker", "image", "inspect", "--", image],
+                            capture_output=True, text=True, check=True, timeout=30)
+    worker, = json.loads(result.stdout)
+    image_id = worker["Id"]
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+        raise ValueError("Expected a local Docker image ID")
+    if revision is not None and (worker["Os"], worker["Architecture"]) != ("linux", "amd64"):
+        raise ValueError("Expected a linux/amd64 worker")
+    config = worker["Config"]
+    labels = config.get("Labels") or {}
+    if revision is not None and (not re.fullmatch(r"[0-9a-f]{40}", revision)
+                                 or labels.get("org.opencontainers.image.revision") != revision):
+        raise ValueError("Expected the exact source revision")
+    if extra is not None and labels.get("org.junctionrl.extra") != extra:
+        raise ValueError("Unexpected worker extra")
+    if f"RL_TSC_BACKEND={backend}" not in config["Env"]:
+        raise ValueError("Unexpected worker backend")
+    return image_id
 
 
 def plan(failure=False):
@@ -148,7 +171,7 @@ def trial(image, host):
     print("Container sweep, checkpoint recovery, relocation and failure handling passed.")
 
 
-def verify_explicit_run(image, host):
+def verify_explicit_run(image, host, backend, version):
     fixture = Path(__file__).resolve().parent / "configs" / "recorded-junction.yaml"
     yaml = host / "portable training.yaml"
     # The GUI's detailed episode view uses the research recording profile.
@@ -168,7 +191,10 @@ def verify_explicit_run(image, host):
     assert trained["run"] == f"/work/{run.name}"
     manifest = read(run / "manifest.json")
     assert manifest["config"] == normalized
-    assert manifest["runtime"]["sumo_backend"] == "traci"
+    runtime = manifest["runtime"]
+    assert runtime["sumo_backend"] == backend
+    if version is not None:
+        assert runtime["packages"]["junctionrl"] == version
     assert normalized["training"]["traffic_seeds"] == [30, 31, 32, 33]
     assert normalized["validation"]["traffic_seeds"] == [40]
     assert normalized["evaluation"]["traffic_seeds"] == [50, 51]
@@ -215,15 +241,21 @@ def verify_explicit_run(image, host):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image")
+    parser.add_argument("--backend", choices=("traci", "libsumo"), default="traci")
+    parser.add_argument("--extra", choices=("experiment", "advanced"))
+    parser.add_argument("--revision", help="expected full source commit SHA")
+    parser.add_argument("--version", help="expected JunctionRL package version")
     parser.add_argument("--demo-run", type=Path, help="copy the verified explicit run to a new directory")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run without Python optimisation to enable verification.")
     if args.demo_run is not None and args.demo_run.exists():
         parser.error("--demo-run must name a new directory")
+    image = inspect_worker(args.image, args.backend, args.extra, args.revision)
     with TemporaryDirectory(prefix="junctionrl-") as directory:
         host = Path(directory).resolve()
-        trial(args.image, host)
-        run = verify_explicit_run(args.image, host)
+        trial(image, host)
+        run = verify_explicit_run(image, host, args.backend, args.version)
         if args.demo_run is not None:
             copytree(run, args.demo_run)
+        print(f"Verified {image} ({args.backend})")

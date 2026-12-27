@@ -15,6 +15,8 @@ PACKAGE_FILES = {
     "junctionrl/study_catalog.py",
     "junctionrl/study_results.py",
     "junctionrl/deployment/budget.py",
+    "junctionrl/deployment/evidence.py",
+    "junctionrl/deployment/readiness.py",
     "junctionrl/deployment/study.py",
     "junctionrl/gui/settings.js",
     "junctionrl/gui/settings.css",
@@ -78,6 +80,13 @@ def check(directory):
         names = {n.split("/", 1)[-1] for n in archive.getnames()}
         check_public_files(names)
         expected = {
+            ".dockerignore",
+            "Dockerfile",
+            "LICENSE",
+            "NOTICE",
+            "README.md",
+            "pyproject.toml",
+            "docs/batch-worker.md",
             "docs/deployment.md",
             "docs/study.md",
             "docs/cloud-budget.md",

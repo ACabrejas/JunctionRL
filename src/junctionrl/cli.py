@@ -23,6 +23,8 @@ class _Once(argparse.Action):
 
 
 def _study_commands(commands):
+    from .deployment.study import BATCH_ACTIONS
+
     parser = commands.add_parser("study", help="preview, approve and inspect studies as JSON", allow_abbrev=False)
     actions = parser.add_subparsers(dest="action", required=True)
     for name in ("discover", "preview", "run", "plan", "status", "logs", "cancel", "recover", "results",
@@ -32,8 +34,14 @@ def _study_commands(commands):
             continue
         command.add_argument("--workspace", action=_Once, required=True, type=Path, help="Workbench workspace directory")
         if name == "batch":
-            command.add_argument("operation", choices=("budget", "prepare", "list", "current", "history",
-                                                       "submit", "refresh", "cancel", "retry", "retrieve", "reconcile"))
+            command.description = (
+                "Review one Google Batch variant. Preparation is offline by default. Set live to true "
+                "in the JSON request to bind the active account before submission. Provider actions "
+                "also require live. The operator controls spending and approves each attempt. "
+                "Use current after a lost reply, then refresh the existing attempt. Use archives "
+                "to find completed output before retrieve."
+            )
+            command.add_argument("operation", choices=BATCH_ACTIONS)
         if name in ("preview", "run", "batch"):
             command.add_argument("--request", action=_Once, required=name != "batch", help="UTF-8 JSON file or - for stdin")
         else:

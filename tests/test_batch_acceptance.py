@@ -283,16 +283,15 @@ def test_live_rejects_stale_modes_before_dispatch(tmp_path, monkeypatch):
         api.headers[header] = fresh
         api.reject("submit", **ids(receipt), approved_sha256="0" * 64)
         assert not transport.calls
-        assert api.batch("submit", **approval(receipt))["state"] == "RUNNING"
+        # A fresh tab cannot promote an unbound offline review to a live job.
         api.reject("submit", **approval(receipt))
-        assert api.batch("cancel", **ids(receipt))["state"] == "CANCELLED"
-        assert transport.calls == ["stage", "submit", "describe", "cancel", "describe"]
+        assert not transport.calls
 
     with session(tmp_path, transport) as simulated:
         simulated.headers[header] = fresh
         simulated.request("/batch/retry", ids(receipt), status=409)
         simulated.headers.clear()
-        assert simulated.batch("current", jobId=ids(receipt)["jobId"])["state"] == "CANCELLED"
+        assert simulated.batch("current", jobId=ids(receipt)["jobId"])["state"] == "PREPARED"
 
 
 def test_disabled_and_local_paths(tmp_path):

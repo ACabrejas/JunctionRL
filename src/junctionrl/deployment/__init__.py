@@ -11,7 +11,7 @@ from ..experiments.algorithms import REGISTRY
 from ..experiments.config import demand_profile, normalize, scenario_kind
 from ..sweep import _plan
 from .batch import batch_files
-from .resources import DEFAULT_MINIMUM_FREE_BYTES, review_resources
+from .resources import DEFAULT_MINIMUM_FREE_BYTES, WALL_TIME_LIMIT_SECONDS, review_resources, review_workload
 from .runner import runner
 from .slurm import slurm_files
 
@@ -69,7 +69,7 @@ def _check_collector(settings):
         raise ValueError("Use a positive integer collection duration.")
 
 
-def _resolve(config, workers):
+def _resolve(config):
     sweep = "tasks" in config
     _limit_counts(config, sweep)
     if sweep:
@@ -85,8 +85,6 @@ def _resolve(config, workers):
                 configs.append(task["config"])
         filename, payload = "sweep.json", _json(config)
     else:
-        if workers != 1:
-            raise ValueError("Use one worker for explicit training. Use a sweep for parallel tasks.")
         resolved = normalize(config)
         configs = [resolved]
         filename, payload = "config.yaml", _yaml().safe_dump(config, sort_keys=False, width=100)
@@ -101,7 +99,7 @@ def _resolve(config, workers):
 
 
 def build_plan(config, *, target, workers=1, estimated_wall_seconds=None, estimated_output_bytes=None,
-               minimum_free_bytes=DEFAULT_MINIMUM_FREE_BYTES):
+               minimum_free_bytes=DEFAULT_MINIMUM_FREE_BYTES, wall_time_limit_seconds=WALL_TIME_LIMIT_SECONDS):
     """Return flat filenames and UTF-8 text without writing files or running a job."""
     if target not in ("batch", "slurm"):
         raise ValueError("Choose batch or slurm.")
@@ -111,9 +109,14 @@ def build_plan(config, *, target, workers=1, estimated_wall_seconds=None, estima
         raise ValueError("Expected a training configuration or a sweep object.")
     resources = review_resources(target, workers, estimated_wall_seconds=estimated_wall_seconds,
                                  estimated_output_bytes=estimated_output_bytes,
-                                 minimum_free_bytes=minimum_free_bytes)
+                                 minimum_free_bytes=minimum_free_bytes, wall_time_limit_seconds=wall_time_limit_seconds)
     try:
-        name, payload, resolved, extra = _resolve(deepcopy(config), workers)
+        name, payload, resolved, extra = _resolve(deepcopy(config))
+        if name == "config.yaml":
+            if target == "batch":
+                resources["workload"] = review_workload(resolved, resources)
+            elif workers != 1:
+                raise ValueError("Use one worker for explicit training. Use a sweep for parallel tasks.")
         plan = _json(dict(schema_version=1, target=target, workers=workers, input=name,
                           input_sha256=_digest(payload), junctionrl_version=version("junctionrl"),
                           required_extra=extra, resolved=resolved, output="results", resources=resources))
@@ -131,6 +134,8 @@ def main(argv=None):
     parser.add_argument("--config", required=True, type=Path, help="Training YAML or sweep JSON")
     parser.add_argument("--target", required=True, choices=("batch", "slurm"))
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--wall-time-limit-seconds", type=int, default=WALL_TIME_LIMIT_SECONDS,
+                        help="Batch task deadline in seconds (default: 900)")
     parser.add_argument("--estimated-wall-seconds", type=float, help="Optional measured or operator estimate")
     parser.add_argument("--estimated-output-bytes", type=int, help="Optional estimate for retained output")
     parser.add_argument("--minimum-free-bytes", type=int, default=DEFAULT_MINIMUM_FREE_BYTES,
@@ -148,7 +153,7 @@ def main(argv=None):
             except yaml.YAMLError as exc:
                 raise ValueError(f"Invalid training YAML: {exc}") from exc
         files = build_plan(config, target=args.target, workers=args.workers,
-                           estimated_wall_seconds=args.estimated_wall_seconds,
+                           wall_time_limit_seconds=args.wall_time_limit_seconds, estimated_wall_seconds=args.estimated_wall_seconds,
                            estimated_output_bytes=args.estimated_output_bytes,
                            minimum_free_bytes=args.minimum_free_bytes)
         args.out.mkdir(parents=True, exist_ok=False)

@@ -66,7 +66,10 @@ def initialize(server, roots, workspace, *, batch_preview=False, batch_live=Fals
     server.batch_live = batch_live
     server.batch_session = token_urlsafe(32) if batch_live else None
     server.batch_run = None
+    from . import cloud_session
+    cloud_session.initialize(server, batch_preview)
     server.guard = RLock()
+    server.batch_receipts = {}
     server.pending = {}
     server.score_reviews = {}
     server.score_failures = {}
@@ -158,7 +161,10 @@ def _batch_action(server, action, data):
             or not archive.is_relative_to(root) or not destination.is_relative_to(root)):
         raise ValueError("Unexpected Batch result location.")
     folder = import_evidence(archive, receipt, destination)
-    return _add_results(server, [folder], 1)
+    with server.guard:
+        result = _add_results(server, [folder], 1)
+        server.batch_receipts[folder] = dict(jobId=data["jobId"], attemptId=data["attemptId"])
+        return result
 
 
 def _settings(server, path, data, session):
@@ -250,6 +256,10 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= MAX_BYTES:
                 return self.reply({"error": "This request exceeds 256 KiB. Reduce the number of variants or use the CLI."}, 413)
             data = json.loads(self.rfile.read(size))
+            if self.path.startswith("/cloud/"):
+                from . import cloud_session
+                session = self.headers.get_all("X-JunctionRL-Settings-Session", [])
+                return self.reply(cloud_session.settings(self.server, self.path[7:], data, session))
             if self.path in ("/budget/read", "/budget/save"):
                 session = self.headers.get_all("X-JunctionRL-Settings-Session", [])
                 return self.reply(_settings(self.server, self.path, data, session))
@@ -276,16 +286,17 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/research/"):
                 return self.reply(_research(self.server, self.path[len("/research/"):], data))
             if self.path.startswith("/batch/"):
-                if not self.server.batch_enabled:
-                    return self.reply({"error": "Batch is disabled."}, 404)
-                # A tab may outlive a restart on the same port. Check the
-                # original startup session before dispatching any live action.
-                expected = [self.server.batch_session] if self.server.batch_live else []
-                if (self.headers.get_all("X-JunctionRL-Batch-Session", []) != expected
-                        or (self.server.batch_live and self.server.batch_run is not None)):
-                    return self.reply({"error": "Batch session changed. Reload the Workbench."}, 409)
-                result = _batch_action(self.server, self.path[7:], data)
-                return self.reply({**result, "live": self.server.batch_live})
+                from . import cloud_session
+                action = self.path[7:]
+                with self.server.cloud_guard:
+                    if not self.server.batch_enabled and (
+                            self.server.batch_run is not None or action not in ("list", "current", "history", "open")):
+                        return self.reply({"error": "Batch is disabled."}, 404)
+                    session = self.headers.get_all("X-JunctionRL-Batch-Session", [])
+                    cloud_session.authorize(self.server, action, data, session)
+                    result = _batch_action(self.server, action, data)
+                    cloud_session.bind_approval(self.server, result)
+                    return self.reply({**result, "live": self.server.batch_live})
             if self.path in ("/prepare", "/submit", "/deploy"):
                 configs, texts, digest = validated(data["definition"])
                 if self.path == "/prepare":
@@ -385,11 +396,9 @@ class Handler(BaseHTTPRequestHandler):
                 from .runner import jobs
                 return self.reply(jobs(self.server.jobs_root))
             elif path == "/batch-capabilities":
-                mode = dict(enabled=self.server.batch_enabled, live=self.server.batch_live,
-                            simulated=not self.server.batch_live and callable(self.server.batch_run))
-                if self.server.batch_live:
-                    mode["session"] = self.server.batch_session
-                return self.reply(mode)
+                from . import cloud_session
+                with self.server.cloud_guard:
+                    return self.reply(cloud_session.capabilities(self.server))
             elif match := re.fullmatch(r"/(jobs|logs)/([a-zA-Z0-9_-]{1,64})",path):
                 from . import runner
                 op = runner.status if match[1] == "jobs" else runner.logs
@@ -430,6 +439,8 @@ class Handler(BaseHTTPRequestHandler):
                     item = load_episode(root, int(episode or 0), seed)
                 elif op == "catalog":
                     item = load_catalog_entry(root, seed)
+                    if root in self.server.batch_receipts:
+                        item["batchReceipt"] = self.server.batch_receipts[root]
                 else:
                     item = load_series(root, seed)
                 item.update(index=int(index), name=root.name, source=source_id(item))
@@ -486,7 +497,7 @@ def main(argv=None):
     batch.add_argument("--batch-preview", action="store_true",
                        help="Review Google Batch plans offline. Provider commands remain disabled.")
     batch.add_argument("--batch-live", action="store_true",
-                       help="Enable Google Batch commands for this session. Actions can incur charges.")
+                       help="Legacy live mode. Connect in Settings before using Google Cloud. Actions can incur charges.")
     parser.add_argument("--workspace", type=Path, default=Path.home() / "JunctionRL", help="Local jobs and drafts")
     args = parser.parse_args(argv)
     if args.choose or args.collection:

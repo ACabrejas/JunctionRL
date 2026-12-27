@@ -16,6 +16,7 @@ def cloud(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("Unexpected provider call")
 
+    monkeypatch.setattr(operator.readiness, "active_account", lambda: "operator@example.test")
     fake = FakeCloud()
     original = operator.BatchOperator
     monkeypatch.setattr(operator, "_gcloud", forbidden)
@@ -50,7 +51,7 @@ def test_client_cannot_enable_or_price(tmp_path, preview, cloud):
 
 
 def test_cross_interface_reconnect_and_cumulative_cost(tmp_path, preview, cloud):
-    server = SimpleNamespace(batch_root=tmp_path / "batch")
+    server = SimpleNamespace(batch_root=tmp_path / "batch", batch_account="operator@example.test")
     settings = budget.configure(tmp_path, enabled=True, currency="EUR", limit="1.5")
     assert study.dispatch(tmp_path, "budget", {}) == settings
     receipt = quote(tmp_path, batch.dispatch(server, "prepare", preview))
@@ -78,7 +79,7 @@ def test_cross_interface_reconnect_and_cumulative_cost(tmp_path, preview, cloud)
 
 def test_disconnect_and_disabled_cancellation(tmp_path, preview, cloud):
     budget.configure(tmp_path, enabled=True, currency="EUR", limit="2")
-    receipt = quote(tmp_path, study.dispatch(tmp_path, "prepare", preview))
+    receipt = quote(tmp_path, study.dispatch(tmp_path, "prepare", dict(preview, live=True)))
     cloud.fault = "submit"
     with pytest.raises(ValueError, match="timed out"):
         study.dispatch(tmp_path, "submit", approval(receipt))
@@ -121,7 +122,7 @@ def test_workbench_journal_and_public_python_share_switch(tmp_path, preview, clo
 
 def test_unknown_legacy_exposure_blocks_new_variant(tmp_path, preview, cloud):
     budget.configure(tmp_path, enabled=True, currency="EUR", limit="1")
-    first = quote(tmp_path, study.dispatch(tmp_path, "prepare", preview))
+    first = quote(tmp_path, study.dispatch(tmp_path, "prepare", dict(preview, live=True)))
     study.dispatch(tmp_path, "submit", approval(first))
     # Reproduce a restored pre-ledger workspace with an existing remote job.
     (tmp_path / "cloud-budget.sqlite").rename(tmp_path / "old.sqlite")

@@ -113,10 +113,16 @@ def discover() -> dict:
     descriptions.update(catalog["reward_descriptions"])
     descriptions.update(network="Negative queue-seconds across junctions.",
                         local="Negative queue-seconds at the focus junction.")
+    from .deployment.study import BATCH_ACTIONS
+
     targets = dict(
         local=dict(device="cpu", backend=backend, kinds=list(kinds), netconvertAvailable=_binary("netconvert"),
                    availability="Package and executable checks only. Preview the exact settings before approval."),
         batch=dict(experimental=True, kinds=["junction"], command="study batch",
+                   operations=list(BATCH_ACTIONS), variantsPerAttempt=1,
+                   preparation="Offline by default. Set live to true to bind the signed-in account.",
+                   recovery="Inspect current and refresh the existing job after a lost reply. "
+                            "A retry starts a new attempt. Use archives to locate results.",
                    spendingEnabledByDefault=False,
                    spendingControl="Settings > Cloud > Allow cloud spending",
                    spendingAccess="Read only. Only the operator can enable spending.",

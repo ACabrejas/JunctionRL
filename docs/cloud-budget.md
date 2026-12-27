@@ -6,7 +6,9 @@ Turning the switch on does not submit a job. Turning it off blocks new staging, 
 
 ## Inspect a workspace without spending
 
-Open the ordinary Workbench in your private workspace. Under **Settings → Cloud**, choose **Currency**, enter **Limit** under **Maximum cloud spend per investigation** and choose **Save changes**. If another session changed the settings, choose **Reload** and check the saved values before editing again. You can save a positive amount while leaving spending off. Reopen the same workspace to see the saved choice. An explicitly preview-only session stays offline even if spending is enabled.
+Open the ordinary Workbench in your private workspace. A new workspace starts disconnected from Google Cloud with zero background provider calls and **Allow cloud spending** off. Under **Settings → Cloud**, you can connect a user-owned Google Cloud Batch session explicitly using your existing Google Cloud CLI sign-in, save non-secret target fields (`project`, `region`, `bucket`, `image`, `service_account`), and run an explicit readiness check. The active account stays in memory only; disconnecting or changing the account or target rotates the session and requires a fresh Batch review before submission.
+
+To configure the workspace cap without connecting or spending, choose **Currency**, enter **Limit** under **Maximum cloud spend per investigation** and choose **Save changes**. If another session changed the settings, choose **Reload** and check the saved values before editing again. You can save a positive amount while leaving spending off. Reopen the same workspace to see the saved choice. An explicitly preview-only session (`--batch-preview`) stays offline even if spending is enabled.
 
 Check the same setting from the [study interface](study.md).
 
@@ -38,7 +40,12 @@ Use decimal strings in EUR, GBP or USD with at most six fractional digits. Negat
 
 ## Review the gross estimate
 
-Prepare one CPU variant at a time using [Batch review](deployment.md). Check the configuration, ordered seeds, project, region, bucket, service account and image digest. The Workbench recipe uses one worker, one task, a 900-second task timeout and no automatic scheduler retries. Provisioning and retained storage can outlast the timeout.
+Prepare one CPU variant at a time using [Batch review](deployment.md) and a digest-pinned image built per the [user-owned worker image guide](batch-worker.md). The remote container runs the headless worker only (no GUI dependencies), while setup, review, approval, and inspection stay on your local operator machine. Check the configuration, ordered seeds, validation history, project, region, bucket, service account, and digest-pinned image. By default, a Batch review uses one CPU worker, one task, a 900-second task timeout (`wall_time_limit_seconds`, configurable from `1` to `1,209,600` seconds for Batch only, matching Batch's 14-day running-job limit; Slurm stays unchanged), optional bounded learner concurrency (`workers` `1` to `8`, up to the learner seed count), and no automatic scheduler retries. `plan.resources.workload` summarizes planned training/validation/evaluation counts, `estimated_scratch_bytes`, and retrieval bounds (`max_download_bytes`, `max_expanded_bytes`, `max_members`, `max_metadata_bytes`) before approval.
+
+Keep four operational limits in mind before approving spend:
+- **Serial post-training phases and all-or-nothing timeout:** Only `train` parallelizes across `workers`; `validate-checkpoints`, `evaluate`, and `report` run serially on 1 vCPU while billing all allocated vCPUs. Use `periodic` or `final` `validation.history` when running multiple workers. Because Batch runs with zero automatic retries and `/tmp`-only checkpoints, hitting `wall_time_limit_seconds` or OOM loses the attempt with no partial archive uploaded. Distinguish the task timeout from total job turnaround (provisioning, image pull, upload, logs, and transfer).
+- **64 MiB metadata sensitivity and off-policy replays:** Every saved checkpoint repeats cumulative episode rows in `state.json` (counted cumulatively against the 64 MiB metadata cap on retrieval; record size varies by layout), and off-policy algorithms save `replay.pkl.gz` in every checkpoint (which can breach the 1 GB download cap at large buffer or checkpoint counts) while frequent updates inflate `diagnostics.jsonl` and `report.html`. Measure a shorter matching pilot and review `checkpoint_every_episodes` before spending; JunctionRL surfaces warnings without changing your settings automatically.
+- **Non-resumable transfers:** Archive retrieval uses a `120 + ceil(size / 1,000,000)`-second timeout (~18.7 min at 1 GB; requires roughly 7 Mbps sustained on near-1 GB archives) and discards partial bytes on timeout. Retry via **Retry transfer** in the Workbench or pass a fresh empty destination directory to direct Python `BatchOperator.retrieve()`.
 
 The operator supplies an estimate for this exact attempt. **No automatic pricing lookup runs.** Include compute, disk, object storage and operations, image storage, logging and data transfers including retrieval. State rates, region, expected duration, retention, volumes and uncertainty. Use a conservative gross amount before credits or discounts. If exposure is unknown, leave the estimate blank. Submission stays blocked.
 
@@ -62,22 +69,23 @@ The workspace groups variants and retries by the reviewed definition ID, includi
 
 ## Approval and recovery
 
-Only approve after reviewing the exact attempt and its allowance. Use the current budget approval digest for approved_sha256. The raw review digest identifies the recipe alone. Saving settings or changing the estimate invalidates pending approval. Other commitments can also require a fresh review. Each attempt needs its own estimate and explicit approval.
+Only approve after reviewing the exact attempt and its allowance. Use the current budget approval digest for `approved_sha256`. The raw review digest identifies the recipe alone. Saving settings, changing the estimate, or changing the connected account, target, duration override, or worker count invalidates pending approval. Other commitments can also require a fresh review. Each attempt needs its own estimate and explicit approval.
 
-The study client accepts the following Batch actions. Use the same action names in Python and after junctionrl study batch on the CLI. Pass a JSON object through --request for actions with fields.
+The study client accepts the following Batch actions (`BATCH_ACTIONS`). Use the same action names in Python and after `junctionrl study batch` on the CLI. Pass a JSON object through `--request` for actions with fields.
 
 | Action | Request fields | Effect |
 | --- | --- | --- |
-| budget, list | None | Read local settings or job receipts |
-| prepare | definition, variant, target | Review one variant numbered from 1. Use the definition from study preview. The target contains project, region, bucket, image and service_account. |
-| current, history | jobId | Reopen local receipts without polling |
-| submit | jobId, attemptId, approved_sha256, live | Stage and submit the approved attempt |
-| refresh, cancel | jobId, attemptId, live | Poll or request cancellation |
-| reconcile | jobId, attemptId | Release a reservation for the current `PREPARED` attempt when `budget.can_reconcile_locally` is true. Runs offline. |
-| retry | jobId, attemptId | Prepare a successor after failed or cancelled work or interrupted staging. Submission requires approval. |
-| retrieve | jobId, attemptId, archive, live | Verify and store the successful attempt's archive under batch/downloads in the workspace |
+| `budget`, `list` | None | Read local settings or job receipts |
+| `prepare` | `definition`, `variant`, `target`, optional `resources`, optional `live` | Review one variant numbered from 1 using the definition from study preview. `target` contains `project`, `region`, `bucket`, `image`, and `service_account`. Optional `resources` accepts `wall_time_limit_seconds` (`1..1209600`), `workers` (`1..8`), `estimated_wall_seconds`, `estimated_output_bytes`, and `minimum_free_bytes`. Pass `live: true` to bind the active CLI account (`review.account_sha256`) before real submission; offline preview stays credential-free. |
+| `current`, `history` | `jobId` | Reopen local receipts without polling |
+| `submit` | `jobId`, `attemptId`, `approved_sha256`, `live` | Stage and submit the approved, account-bound attempt |
+| `refresh`, `cancel` | `jobId`, `attemptId`, `live` | Poll or request cancellation (available while spending is off when connected to the matching target) |
+| `archives` | `jobId`, `attemptId`, `live` | Discover candidate archives (`archive`, exact decimal `generation` string, `size`) scoped under the approved attempt |
+| `reconcile` | `jobId`, `attemptId` | Release a reservation for the current `PREPARED` attempt when `budget.can_reconcile_locally` is true. Runs offline. |
+| `retry` | `jobId`, `attemptId` | Prepare a successor after failed or cancelled work or interrupted staging. Submission requires approval. |
+| `retrieve` | `jobId`, `attemptId`, `archive`, optional `generation`, `live` | Verify and store the successful attempt's archive under `batch/downloads` in the workspace, enforcing exact decimal `generation` pinning when supplied |
 
-Use review.job_id and review.attempt from the receipt. Provider actions require the JSON Boolean live set to true. This flag selects a transport and grants no spending authority. For retrieval supply only the exact archive basename. Check local_verified and archive_sha256. See [deployment](deployment.md) for archive bounds and provider setup.
+Use `review.job_id` and `review.attempt` from the receipt. Provider actions require the JSON Boolean `live` set to `true`. This flag selects a transport and grants no spending authority. Use `archives` to discover candidate archives under the approved attempt instead of copying filenames from logs, then pass the exact archive basename (and `generation` string when present) to `retrieve`. Check `local_verified`, `archive_generation`, and `archive_sha256`. See [deployment](deployment.md) for archive bounds, user-owned worker image builds, and provider setup.
 
 The ledger reserves the full estimate before upload. Concurrent attempts recheck available funds. Submitted, failed, cancelled and uncertain attempts retain their commitments. After an interruption, reopen the current receipt. If it is `PREPARED` and `budget.can_reconcile_locally` is true, the ledger can prove that staging never started. Use `reconcile` without a `live` flag, or choose **Reconcile local reservation…** in Batch history. This works with spending off. Reopen the receipt afterward. The estimate carries forward and the quote changes, so you must review and approve the new quote before staging.
 
@@ -85,6 +93,6 @@ If submission is `SUBMISSION_UNKNOWN`, refresh the original attempt and resolve 
 
 For `STAGING`, check whether the uploader is still active and inspect any partial uploads with the project operator. Keep the commitment. Only after confirming interruption should an operator consider the study or Python retry action. The Workbench offers **Prepare retry** for `FAILED` or `CANCELLED` attempts with a storage guard, spending enabled and positive remaining allowance. A retry prepares a new review from the beginning. It reserves additional allowance when submitted. If a legacy recipe is rejected because it lacks the storage guard, use **Prepare review** for a fresh guarded recipe. Keep the original receipt and resolve any existing provider work and costs first.
 
-**This is a preflight limit on estimated commitments.** Actual invoices can differ. Lowering a limit does not undo charges. Protect the workspace and credentials with host permissions. The study client cannot edit settings or quotes. A client with unrestricted shell, Python, filesystem or provider access could bypass those boundaries. Require human approval at the host and restrict direct provider tools. Offline exports executed independently also fall outside the ledger.
+**This is a preflight limit on estimated commitments.** Actual invoices can differ. Lowering a limit does not undo charges. Protect the workspace and credentials with host permissions. The study client cannot edit settings or quotes, and an external agent host must obtain the user's explicit approval before conveying the exact `approved_sha256` digest—a readable hash only detects changes, not human consent. A client with unrestricted shell, Python, filesystem or provider access could bypass those boundaries. Require human approval at the host and restrict direct provider tools. Offline exports executed independently also fall outside the ledger.
 
 See [deployment and cleanup](deployment.md#clean-up-one-attempt) for the resources to check after each attempt. Deleting a local receipt cannot stop a provider job or release its resources.

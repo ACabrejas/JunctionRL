@@ -979,7 +979,8 @@ window.Designer=(()=>{
           };
         }
         if($('#deployPlan')){
-          window.Batch?.reviewButton($('#deployPlan'),doc,ready);
+          const batchReady=()=>ready()&&!owner.pendingSave&&!owner.saving&&!owner.conflict;
+          window.Batch?.reviewButton($('#deployPlan'),doc,batchReady);
           $('#deployPlan').disabled=false;
           $('#deployPlan').onclick=()=>{if(ready())Deploy.show(doc,ready)};
         }

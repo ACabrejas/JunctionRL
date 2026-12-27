@@ -442,7 +442,13 @@ def results(workspace, job_id):
 
 
 def batch(workspace, action, data=None):
-    """Use the shared experimental Batch adapter. No spending settings writes."""
+    """Operate one experimental Batch attempt from the Workbench workspace.
+
+    Provider requests require explicit live=True. Use live preparation to bind
+    the reviewed account. The host must obtain the operator's approval before
+    submitting the exact attempt. A review digest alone cannot establish consent.
+    Only the trusted operator can change spending settings or record a quote.
+    """
     from .deployment.study import dispatch
 
     return dict(dispatch(Path(workspace).expanduser().resolve(), action, {} if data is None else data),

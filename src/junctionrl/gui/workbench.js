@@ -78,7 +78,10 @@ window.Workbench=(()=>{
   function routeUrl(key,i=current){
     const url=new URL(location.pathname,location.origin);
     if(jobRows&&(['library','compare','data','report'].includes(key)||(tabsByName.includes(key)&&jobRows.has(i))))
-      url.searchParams.set('job',loadedJob);
+      if(loadedBatch){
+        url.searchParams.set('batch',loadedJob);
+        url.searchParams.set('attempt',loadedBatch);
+      }else url.searchParams.set('job',loadedJob);
     if(tabsByName.includes(key))url.searchParams.set('run',short(items[i]));
     if(key==='compare')url.searchParams.set('set',slugList().join(','));
     url.hash=tabHash[tabsByName.indexOf(key)]||key;
@@ -181,8 +184,35 @@ window.Workbench=(()=>{
     history.pushState({fromNotebook:true,runIndex:i},'',url);
     return dispatch();
   }
+  let setupOrigin=null, returningVariant=null;
+  function cloudSetup(variant=0){
+    setupOrigin={url:variant?location.href:routeUrl('jobs').href,variant};
+    navigate('settings');
+    requestAnimationFrame(()=>$('#cs-connection')?.focus());
+  }
+  function cloudReturn(){
+    if(!setupOrigin)return;
+    returningVariant=setupOrigin.variant;
+    history.pushState(null,'',setupOrigin.url);
+    setupOrigin=null;
+    window.Batch?.invalidate?.();
+    dispatch();
+  }
+  function takeCloudVariant(){
+    const variant=returningVariant;
+    returningVariant=null;
+    return variant;
+  }
+  function cloudReceipt(jobId,attemptId){
+    const url=routeUrl('library');
+    url.search='';
+    url.searchParams.set('batch',jobId);
+    url.searchParams.set('attempt',attemptId);
+    history.replaceState(null,'',url);
+  }
   function jobs(jobId){
     if(!jobId)return navigate('jobs');
+    if(loadedBatch&&jobId===loadedJob)return window.Batch.showAttempt(jobId);
     const url=routeUrl('jobs');
     url.searchParams.set('monitor',jobId);
     history.pushState(null,'',url);
@@ -191,7 +221,9 @@ window.Workbench=(()=>{
   async function dispatch(){
     const key=location.hash.slice(1).split('/')[0];
     const query=fromQuery();
-    const scope=query.get('job');
+    const scope=query.get('job')||query.get('batch');
+    if(query.has('batch')&&query.get('attempt')!==loadedBatch){location.reload();return}
+    if(key!=='settings')setupOrigin=null;
     if(scope&&scope!==loadedJob){location.reload();return}
     jobRows=scope?loadedRows:null;
     if(jobRows){
@@ -242,7 +274,7 @@ window.Workbench=(()=>{
       }
     }catch(e){failed(e)}
   }
-  let jobRows=null,jobSummary='',loadedJob='',loadedRows=null;
+  let jobRows=null,jobSummary='',loadedJob='',loadedRows=null,loadedBatch=null;
   async function start(){
     try{
       const jobId=fromQuery().get('job');
@@ -275,6 +307,18 @@ window.Workbench=(()=>{
         }
       };
       await Promise.all(Array.from({length:Math.min(3,names.length)},pool));
+      if(!jobId&&fromQuery().has('batch')){
+        const job=fromQuery().get('batch'), attempt=fromQuery().get('attempt');
+        const matches=items.filter(r=>r.batchReceipt?.jobId===job&&r.batchReceipt.attemptId===attempt);
+        if(matches.length){
+          loadedJob=job;loadedBatch=attempt;
+          jobRows=loadedRows=new Set(matches.map(r=>r.index));
+          jobSummary='Verified Batch results · '+attempt;
+        }else{
+          history.replaceState(null,'','/#jobs');
+          toast('Reopen verified results from Batch history in this workspace.');
+        }
+      }
       if(jobRows&&[...jobRows].some(i=>!items[i])){
         history.replaceState(null,'','/?monitor='+encodeURIComponent(loadedJob)+'#jobs');
         jobRows=loadedRows=null;
@@ -454,7 +498,7 @@ window.Workbench=(()=>{
       (issues.length?card('wb-attention','Needs review',alg(issues[0])+' · '+(issues[0].errors[0]||'No verified evaluation'),'Inspect '+issues.length+' affected'):'');
     if($('#wb-attention'))$('#wb-attention').onclick=()=>{filter={...blankFilters(),status:'issues'};history.replaceState({...history.state,libraryFilters:filter},'',location.href);library();$('#wb-search').focus()};
     if($('#wb-resume'))$('#wb-resume').onclick=()=>{
-      const dest=routeUrl('compare');url.delete('job');if(jobRows)url.set('job',loadedJob);dest.search=url.toString();dest.searchParams.set('set',saved.keys.join(','));
+      const dest=routeUrl('compare');url.delete('job');url.delete('batch');url.delete('attempt');for(const [key,value] of dest.searchParams)url.set(key,value);dest.search=url.toString();dest.searchParams.set('set',saved.keys.join(','));
       history.pushState(null,'',dest);dispatch();
     };
     if($('#wb-recent'))$('#wb-recent').onclick=()=>{
@@ -486,6 +530,12 @@ window.Workbench=(()=>{
       heading.tabIndex=-1;
       heading.focus({preventScroll:true});
       $('#alerts').innerHTML='<div class="notice wb-scope">'+esc(jobSummary)+' · <button id="wb-all-runs">Show entire library</button></div>';
+      if(loadedBatch){
+        const back=document.createElement('button');
+        back.id='cloudReceipt';back.textContent='View Batch receipt';
+        back.onclick=()=>window.Batch.showAttempt(loadedJob);
+        $('#wb-all-runs').before(back);
+      }
       $('#wb-all-runs').onclick=()=>{jobRows=null;history.replaceState(null,'','/#library');library()};
     }
     $('#density').onclick=()=>{
@@ -968,5 +1018,7 @@ window.Workbench=(()=>{
     $('#dismiss').onclick=()=>dialog.close();dialog.showModal();dialog.scrollTop=0;
   }
   return {start,beginRun,studies:()=>navigate('studies'),results:()=>navigate('library'),
+    cloudSetup,cloudReturn,takeCloudVariant,cloudReceipt,hasCloudReturn:()=>!!setupOrigin,
+    cloudReturnLabel:()=>setupOrigin?.variant?'Return to review':'Return to Batch history',
     shortcuts:(value)=>{if(typeof value==='boolean')persist('shortcuts',value);return read('shortcuts',true)},onTab,bindComparisonURL,jobs,layout,settings:()=>navigate('settings'),evidence,reviewDraft,notebook:(route='')=>navigate('notebook'+(route?'/'+route:'')),open:i=>navigate('inspect',i),obsolete:t=>t!==request,isStarter:i=>items[i]?.template===true,isPaged:i=>items[i]?.recording?.paged,prepareRun,pageInspector};
 })();

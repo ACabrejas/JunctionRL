@@ -60,6 +60,7 @@ nav:
       - Estimating resources: docs/performance.md
       - Parallel experiments: docs/sweeps.md
       - Remote training: docs/cloud.md
+      - Build your Batch worker: docs/batch-worker.md
       - Google Cloud Batch and Slurm: docs/deployment.md
       - Reviewing cloud spending: docs/cloud-budget.md
   - Other simulators:

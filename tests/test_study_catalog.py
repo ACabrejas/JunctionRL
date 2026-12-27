@@ -36,6 +36,10 @@ def test_catalogue_combinations_follow_the_configuration_validator():
     assert data["targets"]["batch"]["spendingEnabledByDefault"] is False
     assert data["targets"]["batch"]["operatorApprovalRequired"] is True
     assert data["targets"]["batch"]["kinds"] == ["junction"]
+    batch = data["targets"]["batch"]
+    assert batch["variantsPerAttempt"] == 1
+    assert {"archives", "retrieve", "current", "refresh"} <= set(batch["operations"])
+    assert {"quote", "connect", "set_budget", "enable_spending"}.isdisjoint(batch["operations"])
     assert data["exportOnly"] == ["slurm"]
     for kind, options in data["kinds"].items():
         assert options["metrics"] == supported_metrics(kind)

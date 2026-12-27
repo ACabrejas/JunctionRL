@@ -1,5 +1,20 @@
 # Changes and migration
 
+## JunctionRL 0.6.4
+
+JunctionRL 0.6.4 brings user-owned Google Cloud Batch setup, readiness preflight, reviewed duration and worker overrides, scratch and retrieval bounds, and scoped archive discovery into the ordinary Workbench and study CLI while keeping default startup disconnected and cloud spending off.
+
+### User-owned Google Cloud Batch workflow
+
+- **Explicit session opt-in and readiness preflight.** Normal Workbench startup remains disconnected with zero background provider calls. Operators can connect an explicit session from **Settings → Cloud** using existing Google Cloud CLI sign-in, save non-secret target fields (`project`, `region`, `bucket`, `image`, `service_account`), and run readiness checks. The active account stays in memory only, and changing the account or target rotates the session and requires a fresh review.
+- **Account-bound review, duration override, and bounded workers.** Live Batch preparation binds the active account (`review.account_sha256`), supports a Batch-only `wall_time_limit_seconds` override (`1` to `1,209,600` seconds, default `900`) and optional bounded CPU learner concurrency (`workers` `1` to `8`, up to policy seed count), and includes `plan.resources.workload` with planned counts, `estimated_scratch_bytes`, and retrieval limits. Slurm exports stay unchanged.
+- **Scoped archive discovery and generation-pinned retrieval.** New `archives` action (`junctionrl study batch archives`) lists candidate archives (`archive`, exact decimal `generation`, `size`) under the approved attempt, and `retrieve` accepts an optional `generation` string to enforce pinned verification before trust and import.
+- **User-owned worker image build.** [Batch worker guide](batch-worker.md) documents repeatable Linux x86-64 CPU worker image builds (from either a release source archive with explicit `SOURCE_REVISION` or a Git checkout) with `--build-arg JUNCTIONRL_BACKEND=traci|libsumo`. Live Google Cloud training and unconfirmed container execution remain unqualified.
+
+### Upgrading
+
+Finish or recover active jobs with the package version that started them, then install 0.6.4 in a fresh virtual environment. Existing workspaces, legacy Batch receipts, explicit recording caps, and cloud spending settings remain readable without migration.
+
 ## JunctionRL 0.6.3
 
 JunctionRL 0.6.3 improves experiment setup reliability, separates checkpoint saving from validation scoring, adds local retrospective checkpoint scoring, and extends unrecorded field-scoped sampling while preserving legacy plans and scientific contracts.

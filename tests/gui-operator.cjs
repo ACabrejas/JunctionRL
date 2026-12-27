@@ -72,7 +72,7 @@ async function fixture(t, width = 1280) {
   ]);
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
   const state = { submissions: [], job: null, source: null, failStudies: false };
-  const allowed = new Set(['/validate', '/study/preview', '/drafts', '/prepare', '/budget/read']);
+  const allowed = new Set(['/validate', '/study/preview', '/drafts', '/prepare', '/budget/read', '/cloud/read']);
   await context.route('**/*', async route => {
     const req = route.request(), target = new URL(req.url()), p = target.pathname;
     const reply = (json, status = 200) => route.fulfill({json, status});

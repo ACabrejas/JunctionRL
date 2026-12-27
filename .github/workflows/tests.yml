@@ -8,7 +8,7 @@ on:
       checks:
         description: Candidate checks to run
         type: choice
-        options: [full, docker]
+        options: [full, docker, worker]
         default: full
 
 concurrency:
@@ -45,7 +45,7 @@ jobs:
 
   distribution:
     name: Build candidate distributions
-    if: github.event_name == 'workflow_dispatch' && inputs.checks != 'docker'
+    if: github.event_name == 'workflow_dispatch' && inputs.checks == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -151,7 +151,7 @@ jobs:
           rl-tsc inspect --run junctionrl-smoke/policies/15/experience
 
   guides:
-    if: github.event_name == 'workflow_dispatch' && inputs.checks != 'docker'
+    if: github.event_name == 'workflow_dispatch' && inputs.checks == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -184,14 +184,18 @@ jobs:
       - name: Verify the image and record its identity
         run: |
           source_sha="$(git rev-parse HEAD)"
+          test "$source_sha" = "$GITHUB_SHA"
+          version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
           image_id="$(docker image inspect --format '{{.Id}}' junctionrl:ci)"
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' junctionrl:ci)" = "$source_sha"
           printf 'Git SHA %s\nImage ID %s\n' "$source_sha" "$image_id"
           docker image inspect --format 'Linux image size {{.Size}} bytes' junctionrl:ci
-          python examples/verify_container.py junctionrl:ci --demo-run "$RUNNER_TEMP/junctionrl-linux-demo"
+          python examples/verify_container.py "$image_id" --revision "$source_sha" --version "$version" \
+            --backend traci --extra experiment --demo-run "$RUNNER_TEMP/junctionrl-linux-demo"
           printf '### Linux container verification passed\n\n- Git SHA `%s`\n- Image ID `%s`\n' \
             "$source_sha" "$image_id" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the verified synthetic Linux demo run
+        if: inputs.checks != 'worker'
         uses: actions/upload-artifact@v4
         with:
           name: junctionrl-linux-demo

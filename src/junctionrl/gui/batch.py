@@ -20,7 +20,7 @@ _FIELDS = {
     "prepare": {"definition", "variant", "target"}, "list": set(),
     "current": {"jobId"}, "history": {"jobId"},
     "submit": _ATTEMPT | {"approved_sha256"}, "retrieve": _ATTEMPT | {"archive"},
-    "refresh": _ATTEMPT, "cancel": _ATTEMPT, "retry": _ATTEMPT, "reconcile": _ATTEMPT,
+    "archives": _ATTEMPT, "refresh": _ATTEMPT, "cancel": _ATTEMPT, "retry": _ATTEMPT, "reconcile": _ATTEMPT,
 }
 _ARCHIVE = r"artifacts-[0-9a-f]{32}\.tar\.gz"
 
@@ -31,7 +31,7 @@ def _directory(path):
     return path
 
 
-def _prepare(root, data):
+def _prepare(root, data, account=None):
     target, variant = data["target"], data["variant"]
     _check(isinstance(target, dict) and set(target) == _TARGET
            and all(isinstance(v, str) for v in target.values()), "Check the Batch target.")
@@ -39,7 +39,23 @@ def _prepare(root, data):
     _check(type(variant) is int and 1 <= variant <= len(configs), "Choose a study variant.")
     config = configs[variant - 1]
     _check(config["algorithm"]["device"] == "cpu", "Choose a CPU configuration.")
-    key = _digest([definition, variant, target, 1])
+    options = data.get("resources", {})
+    _check(isinstance(options, dict) and set(options) <= {
+        "workers", "estimated_wall_seconds", "estimated_output_bytes",
+        "minimum_free_bytes", "wall_time_limit_seconds"}, "Check Batch resource fields.")
+    resources = dict(options)
+    workers = resources.pop("workers", 1)
+    _check(type(workers) is int and 1 <= workers <= min(8, len(config["training"]["policy_seeds"])),
+           "Choose one to eight workers, no more than the number of learners.")
+    identity = [definition, variant, target, workers]
+    kwargs = {}
+    if resources:
+        identity.append(resources)
+        kwargs["resources"] = resources
+    if account is not None:
+        identity.append(batch_operator.account_digest(account))
+        kwargs["account"] = account
+    key = _digest(identity)
     folder = root / key
     if _exists(folder, directory=True):
         _, history = _read(folder)
@@ -47,7 +63,7 @@ def _prepare(root, data):
             return folder
         # Keep the old journal and its commitments. A new recipe has a fresh
         # review and approval within the original definition's allowance.
-        key = _digest([definition, variant, target, 1, "storage-guard-v1"])
+        key = _digest([*identity, "storage-guard-v1"])
         folder = root / key
     if not _exists(folder, directory=True):
         # Publish the binding and closed SQLite journal together. Concurrent
@@ -56,7 +72,7 @@ def _prepare(root, data):
             draft = Path(temporary) / "job"
             draft.mkdir()
             operator = batch_operator.BatchOperator(draft / "job.sqlite", workspace=root.parent)
-            receipt = operator.prepare(config, **target, workers=1,
+            receipt = operator.prepare(config, **target, workers=workers, **kwargs,
                                        definition_id=definition, variant=variant)
             review = receipt["review"]
             (draft / (review["job_id"] + ".sha256")).write_text(
@@ -100,7 +116,21 @@ def _verified(root, receipt):
     return None
 
 
-def _view(root, receipt):
+def _staging_interrupted(folder, receipt):
+    lock = folder / "job.sqlite.lock"
+    if not _exists(lock):
+        return False
+    try:
+        with _lease(lock) as idle:
+            # A submission could have advanced between the first read and the lock.
+            return idle and _read(folder)[1][-1] == receipt
+    except OSError:
+        return False
+
+
+def _view(root, receipt, folder=None):
+    if folder and receipt["state"] == "STAGING":
+        receipt = dict(receipt, staging_interrupted=_staging_interrupted(folder, receipt))
     return dict(receipt, local_verified=_verified(root, receipt) is not None, budget=batch_operator.allowance(root.parent, receipt))
 
 
@@ -145,6 +175,9 @@ def _command(root, folder, run, action, data):
         if action == "retry":
             _check(budget.read(root.parent)["enabled"], "Cloud spending is off.")
             return operator.retry(attempt)
+        if action == "archives":
+            _check(latest["state"] == "SUCCEEDED", "Choose a successful attempt to find its archive.")
+            return {"archives": operator.archives(attempt)}
         name = data["archive"]
         _check(latest["state"] == "SUCCEEDED" and isinstance(name, str)
                and re.fullmatch(_ARCHIVE, name) and latest.get("archive", name) == name,
@@ -159,30 +192,32 @@ def _command(root, folder, run, action, data):
         # receipt. An interrupted write leaves the destination free for retry.
         with TemporaryDirectory(dir=destination.parent) as temporary:
             staged = Path(temporary) / "result"
-            operator.retrieve(attempt, name, staged)
+            kwargs = {"generation": data["generation"]} if "generation" in data else {}
+            operator.retrieve(attempt, name, staged, **kwargs)
             staged.rename(destination)
         return operator.current()
 
 
 def _dispatch(server, action, data):
-    _check(action in _FIELDS and isinstance(data, dict) and set(data) == _FIELDS[action],
+    optional = {"prepare": {"resources"}, "retrieve": {"generation"}}.get(action, set())
+    _check(action in _FIELDS and isinstance(data, dict) and set(data) - optional == _FIELDS[action],
            "Invalid Batch action or fields.")
     transport = getattr(server, "batch_run", None)
-    if action in {"submit", "refresh", "cancel", "retrieve"}:
+    if action in {"submit", "refresh", "cancel", "retrieve", "archives"}:
         _check(callable(transport) or (transport is None and getattr(server, "batch_live", False) is True),
                "Batch provider operations are disabled.")
     run = transport
     server.batch_root.parent.mkdir(parents=True, exist_ok=True)
     root = _directory(server.batch_root)
     if action == "prepare":
-        folder = _prepare(root, data)
-        return _view(root, _read(folder, run)[1][-1])
+        folder = _prepare(root, data, getattr(server, "batch_account", None))
+        return _view(root, _read(folder, run)[1][-1], folder)
     if action == "list":
         import sqlite3
         jobs, unreadable = [], 0
         for folder in _folders(root):
             try:
-                jobs.append(_view(root, _read(folder, run)[1][-1]))
+                jobs.append(_view(root, _read(folder, run)[1][-1], folder))
             except (OSError, sqlite3.Error, ValueError, KeyError, IndexError, TypeError,
                     AttributeError, RecursionError):
                 unreadable += 1
@@ -196,9 +231,10 @@ def _dispatch(server, action, data):
         _, receipts = _read(folder, run)
         _check(receipts[-1]["review"]["job_id"] == job)
         if action == "history":
-            return {"attempts": [_view(root, r) for r in receipts]}
-        return _view(root, receipts[-1])
-    return _view(root, _command(root, folder, run, action, data))
+            return {"attempts": [_view(root, r, folder) for r in receipts]}
+        return _view(root, receipts[-1], folder)
+    result = _command(root, folder, run, action, data)
+    return result if action == "archives" else _view(root, result)
 
 
 def dispatch(server, action, data):
