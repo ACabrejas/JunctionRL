@@ -4,9 +4,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const {chromium} = require('playwright');
-
-const { gui } = require('./guiHarness.cjs');
+const { gui, mockContexts } = require('./guiHarness.cjs');
+const newContext = mockContexts();
 const origin = 'http://127.0.0.1:43210';
 const jobId = 'b'.repeat(32);
 const attemptId = 'jr-' + 'a'.repeat(32);
@@ -77,12 +76,8 @@ const shell = `<!doctype html><meta charset="utf-8">
   </script>`;
 
 test('Batch history and explicit actions stay behind the capability gate', async t => {
-  const browser = await chromium.launch({
-    channel: process.platform === 'win32' ? 'msedge' : undefined,
-    args: ['--disable-gpu', '--disable-background-networking']
-  });
-  t.after(() => browser.close());
-  const page = await browser.newPage({serviceWorkers: 'block'});
+  const context = await newContext(t);
+  const page = await context.newPage();
   page.setDefaultTimeout(3500);
   const errors = [], calls = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -533,12 +528,7 @@ test('Batch history and explicit actions stay behind the capability gate', async
 });
 
 test('Batch tabs share a stale review, lose one reply and recover one reservation', async t => {
-  const browser = await chromium.launch({
-    channel: process.platform === 'win32' ? 'msedge' : undefined,
-    args: ['--disable-gpu', '--disable-background-networking']
-  });
-  t.after(() => browser.close());
-  const context = await browser.newContext({serviceWorkers:'block'});
+  const context = await newContext(t);
   context.setDefaultTimeout(5000);
   const mode = {enabled:true, live:true, simulated:false, session:'z'.repeat(43)};
   const receipt = {review, review_sha256:digest, budget, state:'PREPARED', local_verified:false};

@@ -10,10 +10,9 @@ from junctionrl.gui import adapter
 
 
 class OfflineEvidence(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("node"), "Node.js 18+ needed to exercise browser modules")
     def test_browser_modules(self):
         node = shutil.which("node")
-        if int(subprocess.check_output([node, "-p", "process.versions.node.split('.')[0]"])) < 18:
+        if not node or int(subprocess.check_output([node, "-p", "process.versions.node.split('.')[0]"])) < 18:
             self.skipTest("Node.js 18+ needed to exercise browser modules")
         suite = Path(__file__).resolve().with_name("gui-evidence.cjs")
         result = subprocess.run([node, "--test", suite], cwd=Path(adapter.__file__).parent,

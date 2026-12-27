@@ -1,9 +1,8 @@
-from copy import deepcopy
 from pathlib import Path
 
 import pytest
 
-from junctionrl.experiments.storage import read_json
+from junctionrl.experiments.storage import latest_checkpoint, model_digest, read_json
 from junctionrl.sweep import _plan, run_sweep
 
 
@@ -116,29 +115,57 @@ def test_explicit_sweep_scoring_precedes_receipt_and_recovers(tmp_path, monkeypa
     assert calls == (["train", "score", "resume", "score"] if schedule else ["train"])
 
 
+def test_combined_recording_limit():
+    config = _config()
+    config["tasks"][0]["config"]["training"]["recording"] = {"byte_limit": 99_990_000_000}
+    with pytest.raises(ValueError, match="100 GB"):
+        _plan(config)
+
+
 def test_spawn_train_evaluate_and_resume(tmp_path, monkeypatch):
+    from junctionrl.offline import OfflineData
+
     pytest.importorskip("stable_baselines3")
     pytest.importorskip("sumo")
     monkeypatch.setenv("OMP_NUM_THREADS", "1")
     monkeypatch.setenv("MKL_NUM_THREADS", "1")
     config = _config()
-    second = deepcopy(config["tasks"][0])
-    second["id"] = "second"
-    config["tasks"].append(second)
+    # The second learner and the independent collector both contribute to the index.
+    config["tasks"].append(dict(
+        id="second", kind="train", seed_counts=dict(policies=1, training=1, validation=1, evaluation=1),
+        config=dict(
+            environment=dict(kind="junction", scenario="protected_cross", duration_s=72,
+                             decision_s=9, demand="arterial"),
+            algorithm=dict(name="a2c", device="cpu", parameters=dict(n_steps=8)),
+            training=dict(episodes=1, checkpoint_every_episodes=1, recording=dict(byte_limit=1_000_000)),
+        ),
+    ))
 
     first = run_sweep(config, base_directory=tmp_path, workers=2)
     assert first["counts"] == {"complete": 4, "failed": 0, "blocked": 0}, first
     root = Path(first["root"])
     assert read_json(root / "summary.json") == first
+    assert len(first["datasets"]) == 2
+    data = OfflineData(root / folder for folder in first["datasets"])
+    seeds = {task["id"]: task["seeds"] for task in _plan(config)["tasks"]}
+    expected = seeds["collection"]["collection"] + seeds["second"]["training"]
+    assert sorted(episode.header["seed"] for episode in data.episodes()) == sorted(expected)
     training = root / "task-training"
     assert (training / "run" / "report.json").is_file()
     evaluation = root / "task-evaluation" / "result.json"
-    first_mtime = evaluation.stat().st_mtime_ns
+    measurements = training / "run" / "evaluation.json"
+    original_times = (evaluation.stat().st_mtime_ns, measurements.stat().st_mtime_ns)
+    seed, = seeds["training"]["policies"]
+    learner = training / "run" / "policies" / str(seed)
+    checkpoint, state = latest_checkpoint(learner)
+    assert model_digest(checkpoint) == state["model_sha256"]
 
     (training / "result.json").unlink()
     (root / "task-collection" / "result.json").unlink()
     assert run_sweep(config, base_directory=tmp_path) == first
-    assert evaluation.stat().st_mtime_ns == first_mtime
+    assert (evaluation.stat().st_mtime_ns, measurements.stat().st_mtime_ns) == original_times
+    assert latest_checkpoint(learner) == (checkpoint, state)
+    assert model_digest(checkpoint) == state["model_sha256"]
     config["seed"] += 1
     with pytest.raises(ValueError, match="different sweep plan"):
         run_sweep(config, base_directory=tmp_path)

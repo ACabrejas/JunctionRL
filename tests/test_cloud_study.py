@@ -1,5 +1,4 @@
 """Study client and Workbench share a ledger and journals. No cloud SDK calls."""
-import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -7,20 +6,15 @@ import pytest
 from junctionrl.deployment import budget, operator, study
 from junctionrl.deployment.operator import BatchOperator
 from junctionrl.gui import batch
-from test_deployment_operator import ARCHIVE, FakeCloud
+from test_deployment_operator import ARCHIVE, FakeCloud, offline_batch
 from test_gui_batch import ids, preview
 
 
 @pytest.fixture
-def cloud(monkeypatch):
-    def forbidden(*args, **kwargs):
-        pytest.fail("Unexpected provider call")
-
+def cloud(monkeypatch, offline_batch):
     monkeypatch.setattr(operator.readiness, "active_account", lambda: "operator@example.test")
     fake = FakeCloud()
     original = operator.BatchOperator
-    monkeypatch.setattr(operator, "_gcloud", forbidden)
-    monkeypatch.setattr(subprocess, "run", forbidden)
     monkeypatch.setattr(operator, "BatchOperator",
                         lambda journal, **kwargs: original(journal, **dict(kwargs, run=fake)))
     return fake

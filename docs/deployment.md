@@ -16,7 +16,7 @@ The ordinary Workbench starts disconnected. `--batch-live` remains available for
 
 ## Prepare a bundle
 
-For offline export, install `junctionrl[deploy]==0.6.7` in the planning environment. The worker checks the exact release recorded in `plan.json`. Install `junctionrl[experiment]==0.6.7` on the worker for CPU training, or `junctionrl[advanced]==0.6.7` when the plan requires `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
+For offline export, install `junctionrl[deploy]==0.6.8` in the planning environment. The worker checks the exact release recorded in `plan.json`. Install `junctionrl[experiment]==0.6.8` on the worker for CPU training, or `junctionrl[advanced]==0.6.8` when the plan requires `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
 
 From a source checkout with the installed commands, prepare separate bundles for the two matched variants.
 
@@ -117,7 +117,7 @@ Hosted Colab remains unverified. [Runtime availability and lifetime vary](https:
 
 ### What has been tested
 
-The 0.6.7 deployment checks run offline. They cover recipe generation and simulated provider responses. The [Linux worker check](batch-worker.md#build-from-a-release) covered the 0.6.4 TraCI image with the experiment extra. An earlier Windows build (`856dc61`) used Python to collect four transitions in 12 simulated seconds in London and verified the archive after reconnecting. The 0.6.7 image, private registry handoff, live Batch training, live browser submission, performance and charges remain unverified.
+The 0.6.8 deployment checks run offline. They cover recipe generation and simulated provider responses. The [Linux worker check](batch-worker.md#build-from-a-release) covered the 0.6.4 TraCI image with the experiment extra. An earlier Windows build (`856dc61`) used Python to collect four transitions in 12 simulated seconds in London and verified the archive after reconnecting. The 0.6.8 image, private registry handoff, live Batch training, live browser submission, performance and charges remain unverified.
 
 ### Choose the operating mode
 

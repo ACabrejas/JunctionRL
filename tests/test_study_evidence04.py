@@ -44,6 +44,7 @@ def test_result_exposes_admission_independently_of_selected_metric(tmp_path):
 
 @pytest.mark.parametrize("phase, group, name, change", [
     ("evaluation", "policies", "33", {"inserted": True}),
+    ("evaluation", "policies", "33", {"inserted": 99, "arrived": 100}),
     ("evaluation", "baselines", "fixed", {"inserted": 51.0}),
     ("evaluation", "baselines", "queue", {"inserted": 40, "arrived": 41}),
     ("validation", "policies", "33", {"arrived": 101}),
@@ -92,15 +93,14 @@ def test_versioned_receipt_preserves_held_out_when_checkpoint_rows_invalid(tmp_p
     assert variant["exclusion"] == variant["checkpointValidation"]["reason"]
 
 
-@pytest.mark.parametrize("fault", [None, "missing", "duplicate", "foreign", "float", "route"])
+@pytest.mark.parametrize("fault", [None, "missing", "foreign", "float", "route"])
 def test_retained_checkpoint_validation_reconciles_rows_without_erasing_held_out(tmp_path, fault):
     job = _job(tmp_path)
     root = tmp_path / "variant-1"
     evidence = _checkpoint_evidence(root)
     if fault == "missing":
-        evidence["pairs"].pop()
-    elif fault == "duplicate":
-        evidence["pairs"].append(evidence["pairs"][0])
+        # The versioned receipt test above removes a final row. Drop a prior draw here.
+        evidence["pairs"].pop(0)
     elif fault == "foreign":
         evidence["pairs"][0]["checkpoint"] = "episode-000003-foreign"
     elif fault == "float":
@@ -117,4 +117,5 @@ def test_retained_checkpoint_validation_reconciles_rows_without_erasing_held_out
         assert response["complete"] and response["comparisons"]
     else:
         assert first["checkpointValidation"]["status"] == "invalid"
+        assert first["checkpointValidation"]["reason"]
         assert not response["complete"] and not response["comparisons"]

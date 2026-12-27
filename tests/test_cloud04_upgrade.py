@@ -6,6 +6,7 @@ import pytest
 
 from junctionrl.deployment import budget, journals, operator
 from junctionrl.gui.batch import dispatch
+from test_deployment_operator import offline_batch
 from test_gui_batch import ids, preview, server
 
 

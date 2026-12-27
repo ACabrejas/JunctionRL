@@ -441,6 +441,24 @@ def test_two_operators_one_approval_one_commitment_after_lost_reply(pair):
     assert other.budget()["committed"] == "1.25"
     assert cloud.calls == ["stage", "submit"]
 
+    reopened = BatchOperator(first.journal, run=cloud)
+    assert reopened.current()["state"] == "SUBMISSION_UNKNOWN"
+    with pytest.raises(ValueError):
+        reopened.submit(approved)
+    with pytest.raises(ValueError):
+        reopened.retry(request["review"]["attempt"])
+    cloud.fault = "wrong"
+    with pytest.raises(ValueError):
+        reopened.refresh()
+    cloud.fault = None
+    last = reopened.refresh()
+    assert last["state"] == "RUNNING"
+    cloud.fault = "denied"
+    with pytest.raises(subprocess.CalledProcessError):
+        reopened.refresh()
+    assert reopened.current() == last
+    assert cloud.calls.count("submit") == 1
+
 
 def test_preview_keeps_order_and_requires_review(pair):
     operator, cloud = pair
@@ -472,32 +490,6 @@ def test_invalid_target_or_study(pair, bad):
     with pytest.raises(ValueError):
         operator.prepare(SWEEP, **{**TARGET, **bad})
     assert operator.current() is None and not cloud.calls
-
-
-def test_uncertain_submission_and_lost_poll(pair):
-    operator, cloud = pair
-    request = operator.prepare(SWEEP, **TARGET)
-    approved = approval(operator, request)
-    cloud.fault = "submit"
-    with pytest.raises(subprocess.TimeoutExpired):
-        operator.submit(approved)
-    reopened = BatchOperator(operator.journal, run=cloud)
-    assert reopened.current()["state"] == "SUBMISSION_UNKNOWN"
-    with pytest.raises(ValueError):
-        reopened.submit(approved)
-    with pytest.raises(ValueError):
-        reopened.retry(request["review"]["attempt"])
-    cloud.fault = "wrong"
-    with pytest.raises(ValueError):
-        reopened.refresh()
-    cloud.fault = None
-    last = reopened.refresh()
-    assert last["state"] == "RUNNING"
-    cloud.fault = "denied"
-    with pytest.raises(subprocess.CalledProcessError):
-        reopened.refresh()
-    assert reopened.current() == last
-    assert cloud.calls.count("submit") == 1
 
 
 def test_missing_sdk_leaves_preview_ready(tmp_path, monkeypatch):

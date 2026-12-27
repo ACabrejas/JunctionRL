@@ -11,7 +11,10 @@ Install from the repository root with editable mode (`-e`) when working from a s
 | Install command | What it adds |
 | --- | --- |
 | `python -m pip install -e .` | Core standard-library modules for signal timing, demand, observations, rewards and plans |
-| `python -m pip install -e ".[sumo]"` | `eclipse-sumo`, `sumo-data`, `traci` and Windows `libsumo` pinned to `1.29.0` |
+| `python -m pip install -e ".[test]"` | pytest for [focused checks](coverage.md#choose-the-checks-for-a-change), including signal timing and controller decisions without SUMO |
+| `python -m pip install -e ".[gui]"` | Workbench for study design and saved evidence, including PyYAML and `sumolib` for read-only junction inspection |
+| `python -m pip install -e ".[deploy]"` | Deployment planning, including PyYAML and `sumolib` for offline bundle checks |
+| `python -m pip install -e ".[sumo]"` | `eclipse-sumo`, `sumo-data`, `sumolib`, `traci` and Windows `libsumo` pinned to `1.29.0` |
 | `python -m pip install -e ".[gymnasium]"` | SUMO extra plus `gymnasium` and `numpy` for Python RL environments |
 | `python -m pip install -e ".[sb3]"` | Gymnasium extra plus `stable-baselines3` for short learning examples |
 | `python -m pip install -e ".[experiment]"` | SB3 extra plus `PyYAML`, `tensorboard` and `psutil` for YAML runs, recovery and reports |
@@ -19,7 +22,7 @@ Install from the repository root with editable mode (`-e`) when working from a s
 | `python -m pip install -e ".[vissim]"` | `gymnasium`, `numpy` and Windows-only `pywin32>=306` for experimental COM control |
 | `python -m pip install -e ".[notebook]"` | Gymnasium extra plus `jupyterlab` and `matplotlib` for SUMO notebooks |
 
-`pyproject.toml` also defines `advanced` (adding `sb3-contrib`), `batch` (adding `torch`), `films` (adding `pillow` and `imageio-ffmpeg`), `docs` (`mkdocs`), `print` (PDF manual toolchain) and `test` (`pytest`). Installing `.[vissim]` adds the Python COM bindings only. PTV Vissim and its licence remain separate local installations. Installing the package registers three primary console commands (`junctionrl`, `junctionrl-compare` and `junctionrl-corridor`) alongside legacy `rl-tsc` aliases.
+`pyproject.toml` also defines `advanced` (adding `sb3-contrib`), `batch` (adding `torch`), `films` (adding `pillow` and `imageio-ffmpeg`), `docs` (`mkdocs`) and `print` (PDF manual toolchain). Installing `.[vissim]` adds the Python COM bindings only. PTV Vissim and its licence remain separate local installations. The package registers `junctionrl`, `junctionrl-gui`, `junctionrl-deploy`, `junctionrl-compare` and `junctionrl-corridor` alongside legacy `rl-tsc` aliases. The commands available on your path can still require optional libraries for particular tasks.
 
 ## Check simulator support before selecting an environment
 

@@ -15,7 +15,7 @@ For planning and interpretation by an external AI agent, use the [study interfac
 Install the [workbench and experiment dependencies](install.md) in a Python environment of their own. To write notes and review proposals without training, the `gui` extra is sufficient. The following commands also install the software needed for the optional local run.
 
 ```sh
-python -m pip install "junctionrl[gui,experiment]==0.6.7"
+python -m pip install "junctionrl[gui,experiment]==0.6.8"
 junctionrl-gui --workspace signal-study
 ```
 

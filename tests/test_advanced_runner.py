@@ -234,30 +234,6 @@ def test_masked_other_layouts(tmp_path, runner, kind, scenario):
                 assert row["action_mask"][row["action"]]
 
 
-def test_sweep_recording_limits_and_dataset_index(tmp_path, runner):
-    from junctionrl.sweep import _plan, run_sweep
-
-    cfg = config("a2c", n_steps=8)
-    cfg["training"] = dict(episodes=1, recording={"byte_limit": 99_990_000_000}, checkpoint_every_episodes=1)
-    del cfg["validation"], cfg["evaluation"]
-    settings = {
-        "root": "jobs", "seed": 101,
-        "tasks": [
-            dict(id="a", kind="train", config=cfg,
-                 seed_counts=dict(policies=1, training=1, validation=1, evaluation=1)),
-            dict(id="b", kind="collect", settings=dict(scenario="protected_cross", duration=18)),
-        ],
-    }
-    with pytest.raises(ValueError, match="100 GB"):
-        _plan(settings)
-    cfg["training"]["recording"]["byte_limit"] = 1_000_000
-    result = run_sweep(settings, base_directory=tmp_path)
-    assert len(result["datasets"]) == 2
-    from junctionrl.offline import OfflineData
-    data = OfflineData([tmp_path / "jobs" / folder for folder in result["datasets"]])
-    assert len(list(data.episodes())) == 2
-
-
 def test_integration_with_branch_and_offline_archive(tmp_path, capsys, runner):
     import os
     from pathlib import Path

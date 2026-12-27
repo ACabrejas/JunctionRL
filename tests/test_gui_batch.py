@@ -1,6 +1,7 @@
 """Workbench Batch adapter integration using only the injected CLI simulator."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from functools import cache
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -12,32 +13,29 @@ import pytest
 from junctionrl.deployment import budget
 from junctionrl.experiments.config import normalize
 from junctionrl.gui.batch import dispatch, verified_archive
-from junctionrl.gui.execution import canonical, capabilities, starter
-from test_deployment_operator import ARCHIVE, TARGET, FakeCloud
+from junctionrl.gui.execution import starter
+from test_deployment_operator import ARCHIVE, TARGET, FakeCloud, offline_batch
+from test_gui_installed import planning_definition
 
 
 @pytest.fixture
-def server(tmp_path, monkeypatch):
-    def forbidden(*args, **kwargs):
-        pytest.fail("Unexpected CLI fallback")
-
-    monkeypatch.setattr(subprocess, "run", forbidden)
-    monkeypatch.setattr("junctionrl.deployment.operator._gcloud", forbidden)
+def server(tmp_path, offline_batch):
     return SimpleNamespace(batch_root=tmp_path / "batch", batch_run=FakeCloud())
+
+
+@cache
+def _demo_definition():
+    baseline = normalize(starter()["config"])
+    other = deepcopy(baseline)
+    other["environment"]["decision_s"] = 6
+    return planning_definition([baseline, other])
 
 
 @pytest.fixture
 def preview():
     pytest.importorskip("yaml")
-    configs = [normalize(starter()["config"]) for _ in range(2)]
-    configs[1]["environment"]["decision_s"] = 6
-    content = dict(format="junctionrl.workbench.definition", version=1,
-                   packageVersion=capabilities()["version"], configs=configs)
-    digest = sha256(canonical(content).encode()).hexdigest()
-    definition = dict(content, definitionId=digest, seedMode="explicit", execution="planning-only",
-                      variants=[dict(config=c) for c in configs])
-    del definition["configs"]
-    return dict(definition=definition, variant=2, target=TARGET.copy())
+    # Consumers change seed lists and validation history. Keep the template private.
+    return dict(definition=deepcopy(_demo_definition()), variant=2, target=TARGET.copy())
 
 
 def ids(receipt):

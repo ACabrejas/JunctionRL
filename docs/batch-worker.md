@@ -6,7 +6,7 @@ an operator builds the CPU worker once and shares its immutable reference
 with authorised users. JunctionRL does not publish an official worker image.
 
 Check `junctionrl_version` and `required_extra` in `plan.json`. These
-instructions target 0.6.7. The worker checks the exact package version
+instructions target 0.6.8. The worker checks the exact package version
 before training. Keep the original image digest and journal for existing
 attempts. Changing hidden widths requires a new plan and review. You can
 reuse a verified image when its version, extra and backend still match.
@@ -29,7 +29,7 @@ image check alone cannot qualify a particular junction.
 The [0.6.4 Linux worker check](https://github.com/ACabrejas/JunctionRL/actions/runs/52034680505)
 verified the default TraCI image with the `experiment` extra at commit
 `ec1d16aa741c6045336b9014e4d665c915e79244`. That result applies only
-to the image built on that runner. The 0.6.7 checks use offline fixtures.
+to the image built on that runner. The 0.6.8 checks use offline fixtures.
 Qualify your own image, including any optional backend or extra, before
 considering a paid run.
 
@@ -73,7 +73,7 @@ Run this setup once and then choose **one** source route.
 ```bash
 set -euo pipefail
 umask 077
-version=0.6.7
+version=0.6.8
 evidence=$(mktemp -d)
 printf 'Private evidence: %s\n' "$evidence"
 mkdir "$evidence/source"
@@ -81,8 +81,8 @@ mkdir "$evidence/source"
 
 ### Release archive without Git
 
-From the [official release](https://github.com/ACabrejas/JunctionRL/releases/tag/v0.6.7)
-download the named `junctionrl-0.6.7.tar.gz` asset and `SHA256SUMS` to
+From the [official release](https://github.com/ACabrejas/JunctionRL/releases/tag/v0.6.8)
+download the named `junctionrl-0.6.8.tar.gz` asset and `SHA256SUMS` to
 the current directory. Skip GitHub's automatically generated source archives.
 Follow the tag's commit link and copy the full 40-character commit SHA.
 For annotated tags use the commit the tag resolves to. The archive checksum

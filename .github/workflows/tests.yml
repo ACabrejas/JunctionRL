@@ -40,6 +40,7 @@ jobs:
         run: |
           python -m pytest -q \
             tests/test_qa040_traffic.py tests/test_qa040_validation.py tests/test_qa040_recovery.py \
+            tests/test_study_evidence04.py \
             tests/test_research_plan.py tests/test_research_worker.py tests/test_gui_evidence.py \
             tests/test_deployment.py tests/test_deployment_operator.py tests/test_deployment_slurm.py
 

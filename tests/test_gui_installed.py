@@ -1,6 +1,7 @@
 """HTTP smoke checks using only the installed public package and temp state."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from functools import cached_property
 from hashlib import sha256
 from http.server import ThreadingHTTPServer
 import json
@@ -26,18 +27,23 @@ def planning_definition(configs):
 
 
 class InstalledWorkbench(unittest.TestCase):
-    def setUp(self):
-        self.assertTrue(callable(main))
+    @cached_property
+    def root(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        return Path(tmp.name)
+
+    @cached_property
+    def base(self):
+        # Direct handler and adapter checks need no listening socket or server thread.
+        root = self.root
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.addCleanup(server.server_close)
-        initialize(server, [], self.root)
-        self.base = f"http://127.0.0.1:{server.server_port}"
+        initialize(server, [], root)
         thread = Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
 
     def fetch(self, path, doc=None, origin=None):
         data = json.dumps(doc).encode() if doc is not None else None
@@ -78,19 +84,21 @@ class InstalledWorkbench(unittest.TestCase):
     def test_network_preview_uses_plan_defaults_but_legacy_manifest_stays_raw(self):
         from junctionrl.experiments.network_preview import network_preview
 
-        config = deepcopy(starter()["config"])
+        config = starter()["config"]
         config["algorithm"] = {"name": "ppo"}
         preview = json.loads(self.fetch("/network-preview", {"config": config}))
         row, = json.loads(self.fetch("/validate", {"configs": [config]}))
         self.assertEqual(preview, row["network"])
         self.assertEqual(preview["input_encoding"], "traffic_v1")
-        self.assertEqual(network_preview(config)["input_encoding"], "raw")
-        self.assertNotEqual(preview["input_dim"], network_preview(config)["input_dim"])
+        legacy = network_preview(config)
+        self.assertEqual(legacy["input_encoding"], "raw")
+        self.assertNotEqual(preview["input_dim"], legacy["input_dim"])
         config["algorithm"]["parameters"] = {"policy_kwargs": {"net_arch": {"pi": [64], "vf": [1, False]}}}
         row, = json.loads(self.fetch("/validate", {"configs": [config]}))
         self.assertEqual(row["errors"][0]["path"], "algorithm.parameters.policy_kwargs.net_arch.vf.1")
 
     def test_assets_and_empty_workspace(self):
+        self.assertTrue(callable(main))
         self.assertIn(b"JunctionRL", self.fetch("/"))
         for name in ("workbench.js", "jobs.js", "deploy.js", "mark.svg", "jobs.css", "settings.js", "settings.css", "guide"):
             self.assertTrue(self.fetch("/" + name))

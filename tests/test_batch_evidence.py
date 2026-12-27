@@ -14,9 +14,9 @@ from junctionrl.gui.adapter import load_catalog_entry
 from junctionrl.gui.evidence import import_evidence
 
 
-@pytest.fixture
-def bundle(tmp_path):
-    root = tmp_path / "run"
+@pytest.fixture(scope="module")
+def evidence_run(tmp_path_factory):
+    root = tmp_path_factory.mktemp("run")
     config = dict(environment=dict(kind="junction", scenario="protected_cross", reward="queue_sum"),
                   algorithm=dict(name="ppo"), training=dict(policy_seeds=[11], episodes=1),
                   validation=dict(traffic_seeds=[23]), evaluation=dict(traffic_seeds=[24]))
@@ -45,6 +45,12 @@ def bundle(tmp_path):
     for name in ("report.html", "report.csv", "summary.md", "train-loss.svg"):
         (root / name).write_bytes(b"report")
     record_report(root, ["train-loss.svg"])
+    return root, config
+
+
+@pytest.fixture
+def bundle(tmp_path, evidence_run):
+    root, config = evidence_run
 
     def pack(extra=None, kind=tarfile.REGTYPE):
         source = tmp_path / "artifacts.tar.gz"
@@ -98,10 +104,9 @@ def test_reject_unsafe_and_duplicate_members(bundle, name):
 
 
 def test_reject_links_and_unverified_archive(bundle):
-    args = bundle("linked", tarfile.SYMTYPE)
+    source, receipt, dest = bundle("linked", tarfile.SYMTYPE)
     with pytest.raises(ValueError, match="member type"):
-        import_evidence(*args)
-    source, receipt, dest = bundle()
+        import_evidence(source, receipt, dest)
     source.write_bytes(b"changed")
     with pytest.raises(ValueError, match="changed"):
         import_evidence(source, receipt, dest)

@@ -52,15 +52,17 @@ def test_architecture_survives_offline_export(tmp_path, learner, policy, extra):
     path.write_bytes(payload)
     assert load_config(path) == reviewed
 
+    settings = reviewed["algorithm"]["parameters"]
+    if policy is None:
+        assert "policy_kwargs" not in settings
+    else:
+        assert settings["policy_kwargs"] == policy
+    expected_network = network_preview(reviewed)
+    input_digest = sha256(payload).hexdigest()
     for bundle in bundles:
         plan = json.loads(bundle["plan.json"])
         assert plan["resolved"] == reviewed
-        settings = plan["resolved"]["algorithm"]["parameters"]
-        if policy is None:
-            assert "policy_kwargs" not in settings
-        else:
-            assert settings["policy_kwargs"] == policy
-        assert plan["network"] == network_preview(plan["resolved"])
+        assert plan["network"] == expected_network
         assert plan["required_extra"] == extra
-        assert plan["input_sha256"] == sha256(payload).hexdigest()
+        assert plan["input_sha256"] == input_digest
         assert sha256(bundle["plan.json"].encode("utf-8")).hexdigest() in bundle["run.sh"]

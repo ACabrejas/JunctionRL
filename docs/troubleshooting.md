@@ -69,7 +69,7 @@ Verified replay and branching require Windows, in-process `libsumo` 1.29.0, cars
 
 ## Workbench operator Q&A (0.6.0)
 
-These questions cover the browser Workbench from 0.6.0 through 0.6.7 (**Home**, **Studies**, **Execution**, **Results**, **Notebook**, and **Settings**). For full walkthroughs, see the [Workbench guide](gui.md), [external-agent study guide](study.md), [notebook guide](research.md), and [cloud spending controls](cloud-budget.md).
+These questions cover the browser Workbench from 0.6.0 through 0.6.8 (**Home**, **Studies**, **Execution**, **Results**, **Notebook**, and **Settings**). For full walkthroughs, see the [Workbench guide](gui.md), [external-agent study guide](study.md), [notebook guide](research.md), and [cloud spending controls](cloud-budget.md).
 
 ### Authoring, presets, seeds, and Review & jobs
 

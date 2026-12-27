@@ -79,6 +79,10 @@ def test_explicit_inspection_only(sdk):
 def test_untrusted_fields_never_reach_cli(sdk, target):
     with pytest.raises(ValueError):
         readiness.check(target, run=sdk.run)
+    assert sdk.calls == []
+
+
+def test_invalid_worker_count_never_reaches_cli(sdk):
     with pytest.raises(ValueError):
         readiness.check(TARGET, run=sdk.run, workers=True)
     assert sdk.calls == []

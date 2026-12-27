@@ -3,15 +3,14 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const path=require('node:path');
-const {chromium}=require('playwright');
-const { gui } = require('./guiHarness.cjs');
+const { gui, mockContexts } = require('./guiHarness.cjs');
+const newContext = mockContexts();
 
 async function session(t) {
-  const browser=await chromium.launch({channel:process.platform==='win32'?'msedge':undefined,
-    args:['--disable-background-networking','--disable-gpu']});
-  const page=await browser.newPage({viewport:{width:1280,height:960}});
+  const context=await newContext(t,{width:1280,height:960});
+  const page=await context.newPage();
   const errors=[];
-  t.after(async()=>{await browser.close();assert.deepEqual(errors,[])});
+  t.after(()=>assert.deepEqual(errors,[]));
   page.setDefaultTimeout(4000);
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',route=>{

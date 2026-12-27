@@ -6,17 +6,14 @@ Here you will change a queue rule, test its switching point and compare it with 
 
 ## Start with a known result
 
-Open the source checkout and activate its Python environment. From the folder containing `pyproject.toml`, install the simulator and testing tools.
+Activate your Python environment in the source checkout. From the directory containing `pyproject.toml`, check the switching rule and the invalid margins first.
 
 ```sh
-python -m pip install -e ".[sumo,test]"
-python -m pytest -q tests/test_custom_controller.py
-python examples/custom_controller.py --seed 1001 --duration 600 --margin 0
+python -m pip install -e ".[test]"
+python -m pytest -q -rs tests/test_custom_controller.py -k threshold_policy
 ```
 
-Look for five passing tests. A skipped comparison means the active Python environment is missing simulator support. Check `python -c "import sumo, traci"` and, on Windows, `python -c "import libsumo"`.
-
-The command prints two sets of traffic measurements. Find `custom_minus_baseline` at the end. All three differences should be zero. At margin zero both controllers switch only when the other axis has a larger total. A tie keeps the existing stage. A mismatch here is worth investigating before you try a new rule.
+These checks use hand-written queues, so you can change the rule and see the result without starting SUMO. The [source and test index](coverage.md#choose-the-checks-for-a-change) explains how to choose a similar starting point for other changes.
 
 ## Decide when the light should change
 
@@ -43,7 +40,7 @@ Suppose your rule should switch when the opposing lead **reaches** the threshold
     assert threshold_queue(Observation((1, 1, 1, 1), stage=1), margin=0) == 1
 ```
 
-Run `python -m pytest -q tests/test_custom_controller.py`. The second assertion should fail. That failure identifies exactly the decision you want to change.
+Run `python -m pytest -q -rs tests/test_custom_controller.py -k threshold_policy`. The second assertion should fail. That failure identifies exactly the decision you want to change.
 
 In `threshold_queue`, replace its final return statement with these two lines. Keep the existing input checks.
 
@@ -52,13 +49,19 @@ In `threshold_queue`, replace its final return statement with these two lines. K
     return other_stage if lead >= max(1, margin) else observation.stage
 ```
 
-Run the tests again. The lower bound of one vehicle protects the tie rule when the margin is zero. This is also how the [first notebook](notebook.md) interprets a required lead. Its timing settings differ from this script's 45-second limit.
+Update the function description to say that the controller switches when a positive lead reaches the margin. Repeat the same focused command. The lower bound of one vehicle protects the tie rule when the margin is zero. This is also how the [first notebook](notebook.md) interprets a required lead. Its timing settings differ from this script's 45-second limit.
 
 ## Measure the effect
 
+Now check that the example still compares both controllers on the same scheduled traffic. Install the SUMO extra and run just the comparison test. It uses 120 simulated seconds per controller. The final command uses a longer period to measure the changed rule.
+
 ```sh
+python -m pip install -e ".[sumo,test]"
+python -m pytest -q -rs tests/test_custom_controller.py::test_matched_comparison_reports_real_traffic_metrics
 python examples/custom_controller.py --seed 1001 --duration 600 --margin 3
 ```
+
+A skipped comparison means the active environment lacks simulator support. Check `python -c "import sumo, traci"` and, on Windows, `python -c "import libsumo"`. Once the example runs, look for `custom_minus_baseline` at the end of its output.
 
 A lead of at least three vehicles in your version is equivalent to a lead greater than two in the original. To reproduce the comparison with the **unchanged** file, use `--margin 2`.
 

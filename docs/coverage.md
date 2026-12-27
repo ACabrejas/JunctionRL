@@ -221,8 +221,11 @@ For a checkout check, unset `JUNCTIONRL_GUI_INSTALLED` and set `JUNCTIONRL_GUI_S
 | Question | Browser suites in `tests/` |
 |---|---|
 | Can I save, repair, reopen and transfer the same study? | `gui-journeys.cjs`, `gui-authoring.cjs`, `gui-operator.cjs` |
+| Can I review an imported junction or compare policy architectures? | `gui-junction.cjs`, `gui-network.cjs` |
 | Does approval apply to this attempt, including after a lost reply? | `gui-execution.cjs`, `gui-study.cjs`, `gui-batch.cjs` |
 | Can an operator connect from a normal session, review one variant and return to its verified results? | `gui-cloud.cjs` exercises this route with a simulated provider. |
-| Can I trace a comparison or a correction back to verified evidence? | `gui-evidence.cjs`, `gui-analysis.cjs`, `gui-research.cjs` |
+| Can I trace a comparison or a correction back to verified evidence? | `gui-analysis.cjs`, `gui-research.cjs` |
+
+For the evidence calculations alone, use `python -m pytest -q tests/test_gui_evidence.py -rs`. The Python check runs `gui-evidence.cjs` with Node.js 18 or later from the package asset directory. It needs no browser and already runs in the full Python suite.
 
 These suites exercise temporary workspaces and simulated operations. They cannot establish live provider behaviour, the effectiveness of a trained controller or usability by a particular person. See [troubleshooting](troubleshooting.md) if your own observations differ.

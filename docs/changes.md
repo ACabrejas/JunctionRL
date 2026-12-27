@@ -1,5 +1,18 @@
 # Changes and migration
 
+## JunctionRL 0.6.8
+
+This maintenance release reduces repeated work in the test suite. Experiment settings, saved formats and Workbench behaviour are unchanged.
+
+- The [controller tutorial](first-contribution.md) now tests a switching rule on fixed queues before installing SUMO for a traffic comparison. The [test index](coverage.md#choose-the-checks-for-a-change) explains how to select checks for other changes, including [browser interactions](coverage.md#checking-the-workbench-from-the-browser).
+- The automated comparison reads all three learner seeds (11, 12, 13) from each example. It trains learners 11 and 13 at both six- and nine-second decision intervals. The checks cover exact scheduled routes, saved model hashes, validation rows and held-out runs against both reference controllers. The [example studies](experiments-runner.md#compare-two-decision-intervals-locally) still train all three learners.
+- A single sweep with two workers now checks recovery and opens recordings from both an independent collection and a training run. This removes a second sweep for dataset checks.
+- The neural network tests now select representative combinations of layer shapes and activations across five actor–critic learners. They still compare previews with actual model parameters.
+
+### Upgrading
+
+Finish or recover active jobs with their original installation. Existing workspaces need no conversion. After [installing 0.6.8](install.md#check-the-installation), check the package version and path. You can reopen a saved result and compare the learner seeds and held-out traffic with the original report without training again.
+
 ## JunctionRL 0.6.7
 
 - Workbench review and results now flag repeated traffic when a junction uses a fixed route file. To vary departures, [import the network without routes](gui.md#compare-networks-on-an-imported-junction) and supply approach volumes and turn fractions.

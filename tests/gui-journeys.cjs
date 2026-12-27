@@ -5,7 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { expect: baseExpect } = require('playwright/test');
-const { startWorkbench, field, navigate, reviewButton, help, assertReflow } = require('./guiHarness.cjs');
+const { startWorkbench, field, navigate, reviewButton, assertReflow } = require('./guiHarness.cjs');
 
 const expect = baseExpect.configure({ timeout: 6000 });
 const limit = { timeout: 45000 };
@@ -201,12 +201,13 @@ test('journey: narrow layout supports keyboard navigation, help and missing draf
 
   await page.locator('[data-new-study="demo"]').press('Enter');
   await expect(page.getByRole('heading', { name: 'Experiment Designer', exact: true })).toBeVisible();
-  const durationHelp = help(page, /simulation runs before one episode ends/i);
+  const durationHelp = page.locator('.vj-field').filter({has:field(page,'environment.duration_s')}).getByRole('button');
+  await expect(durationHelp).toHaveAccessibleName(/simulat.*episode.*simulated time/i);
   await durationHelp.scrollIntoViewIfNeeded();
   await durationHelp.focus();
   await expect(durationHelp).toBeFocused();
   const tooltip = page.getByRole('tooltip');
-  await expect(tooltip).toContainText(/simulation runs before one episode ends/i);
+  await expect(tooltip).toHaveText(await durationHelp.getAttribute('aria-label'));
   await page.keyboard.press('Escape');
   await expect(tooltip).toBeHidden();
   await durationHelp.press('Enter');

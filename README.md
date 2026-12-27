@@ -291,7 +291,7 @@ Read the searchable **[Online Manual](https://acabrejas.github.io/JunctionRL/)**
 
 JunctionRL began from doctoral research on traffic signal control and is maintained as a standalone open-source engineering toolkit.
 
-- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, test suites, and review guidelines.
+- **Contributing** · [Choose a focused check](CONTRIBUTING.md#choose-a-focused-check) for your change or [find the source and tests behind a result](docs/coverage.md). The controller tutorial starts with a switching decision you can check without SUMO.
 - **Licence:** Released under the [MIT Licence](LICENSE). See [NOTICE](NOTICE) for third-party notices and dependency licences.
 - **Citation:** Structured metadata is maintained in [CITATION.cff](CITATION.cff) (Zenodo Concept DOI [10.5281/zenodo.25671365](https://doi.org/10.5281/zenodo.25671365)):
 
@@ -299,7 +299,7 @@ JunctionRL began from doctoral research on traffic signal control and is maintai
 @software{cabrejas_egea_junctionrl,
   author  = {Cabrejas Egea, Alvaro},
   title   = {JunctionRL},
-  version = {0.6.7},
+  version = {0.6.8},
   year    = {2026},
   doi     = {10.5281/zenodo.25671365},
   url     = {https://github.com/ACabrejas/JunctionRL}

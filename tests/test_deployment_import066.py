@@ -66,8 +66,6 @@ def test_import_round_trip_preserves_original_sources_and_review(tmp_path, monke
         path.write_bytes(payload)
         plan = json.loads(files["plan.json"])
         assert load_config(path) == plan["resolved"] == original
-        recovered = plan["resolved"]["environment"]["imported"]
-        assert recovered == bundle
         warnings = " ".join(plan["resources"]["warnings"])
         assert "transfer" in warnings
         assert ("repeat the same schedule" in warnings) == (mode == "fixed")

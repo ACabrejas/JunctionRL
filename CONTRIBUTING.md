@@ -1,26 +1,30 @@
 # Contributing to JunctionRL
 
-If you have a change in mind, begin by describing what someone should observe at the junction. For example, a controller with a switching margin should keep the current green when the opposing queue is only one vehicle longer. That statement gives you a test you can write before editing the controller. [Work through this example](docs/first-contribution.md) to see how the test and the simulation fit together.
+If you have a change in mind, begin by describing what someone should observe at the junction. For example, a controller with a two-vehicle switching margin should keep the current green when the opposing queue is only one vehicle longer. That statement gives you a test you can write before editing the controller. [Work through this example](docs/first-contribution.md) to see how the test and the simulation fit together.
 
 ## Set up a working copy
 
-Create and activate a Python 3.11 virtual environment in your checkout. Run the following commands in the directory containing `pyproject.toml`.
+Create and activate a Python 3.11 virtual environment. From the checkout directory containing `pyproject.toml`, install the test extra. For a change to signal timing, start with the stage clock.
 
 ```sh
 python -m pip install -e ".[test]"
-python -m pytest -q
+python -m pytest -q -rs tests/test_stages.py
 ```
 
-This installation is enough for changes to core components such as the signal clock. A skipped test often means its simulator or training library is missing. Use the [source and test index](docs/coverage.md) to locate the checks for your change. For the learning workflows, network examples and manual, install the additional tools and run the checks again.
+This checks the sequence of green, amber and all-red indications without starting SUMO. For a different change, pick the relevant row in the [source and test index](docs/coverage.md#choose-the-checks-for-a-change). The `-rs` option explains skips. If a skipped case covers the behaviour you changed, install its prerequisites or report the gap.
 
-```sh
-python -m pip install -e ".[advanced,batch,films,uxsim,docs,test]" nbformat ipython matplotlib
-python -m pip check
-python -m pytest -q
-python examples/build_docs.py
-```
+## Choose a focused check
 
-On Windows the headless examples use libsumo. Close the environment in a `finally` block so a failed test releases the simulator before the next one starts. Run independent environments in separate processes. Vissim tests use simulated COM objects. The [live validation checklist](docs/vissim.md) requires a compatible installation, licence and network.
+| Change | First check | When to go further |
+| --- | --- | --- |
+| Controller decision | `python -m pytest -q -rs tests/test_custom_controller.py -k threshold_policy` checks switching and invalid inputs. | To see how decisions affect traffic, install `.[sumo,test]` and run the [matched example](docs/first-contribution.md#measure-the-effect). |
+| Vehicles counted at the cutoff | `python -m pytest -q -rs tests/test_traffic_accounting04.py` checks small route and trip records. | If the simulator writes different records, also check a short run with a vehicle still waiting to enter. |
+| Manual navigation or source index | `python -m pytest -q -rs tests/test_manual_index.py tests/test_coverage.py` checks the guide against the source tree. | Install `.[docs,test]` and run `python examples/build_docs.py` to inspect the affected pages and links. |
+| Workbench interaction | Choose a [browser check](#workbench-release-checks) for the affected action. | For an approval change, also check the server refuses a stale request. A disabled button alone cannot protect the server. |
+
+Small saved inputs often suffice to check file handling or a calculation. Keep an actual simulator, worker process or training step when the failure depends on one. For example, a short history of saved scores is enough to check a learning curve. Recovery also needs evidence that training resumed from the right state. When combining checks, name the failure each one detected and where it is still caught.
+
+The [component guide](docs/project-guide.md#choose-an-installation-extra) lists optional dependencies. Close SUMO environments in a `finally` block and put concurrent libsumo simulations in separate processes. Vissim checks use simulated COM objects. The [live checklist](docs/vissim.md) requires a compatible installation, licence and network.
 
 ## Prepare a change for review
 
@@ -32,28 +36,23 @@ Check the staged files before opening a pull request. Keep trained models, event
 
 ## Workbench release checks
 
-Use a disposable workspace and an installed wheel. Set `PYTHON` to that environment's Python interpreter. The browser checks need Node.js, Playwright with its test assertions, and Edge on Windows or Chromium elsewhere. Through `tests/guiHarness.cjs`, set `JUNCTIONRL_GUI_INSTALLED` to the absolute `site-packages` (or wheel target) directory to verify an installed package, or set `JUNCTIONRL_GUI_SOURCE=1` for a checkout run; do not set both. See [the source and test index](docs/coverage.md) for the full release-check procedures. Keep these checks serial on a shared workstation.
+For ordinary changes, use the [browser suite map](docs/coverage.md#checking-the-workbench-from-the-browser) to choose the interaction you changed. For example, if an edit to a traffic seed disappears after reopening a draft, run the authoring checks.
+
+Use a disposable workspace. The checks need Node.js, Playwright with its test assertions, and Edge on Windows or Chromium elsewhere. Set `PYTHON` to the interpreter with the required extras. For a checkout set `JUNCTIONRL_GUI_SOURCE=1`. For a release, set `JUNCTIONRL_GUI_INSTALLED` instead to the absolute directory containing the installed package and its metadata. Choose one mode and run the selected browser files serially.
 
 ```sh
-node --test --test-concurrency=1 tests/gui-journeys.cjs tests/gui-study.cjs tests/gui-research.cjs tests/gui-batch.cjs
+node --test --test-concurrency=1 tests/gui-authoring.cjs
 ```
 
-Before shipping a change, check these journeys using the keyboard and at a narrow width. Inspect the rendered result as well as the test assertions.
+The Python suite already invokes `gui-evidence.cjs` through `tests/test_gui_evidence.py` when Node.js 18 or newer is available. Check its result there. Browser journeys exercise different behaviour, including the ability to reach a field from an error message and recover without losing other edits.
 
-- Start a demo, compare intervals, reuse a training seed for validation, then follow the error to the field. Fix it and verify the reviewed workload, discount and references. Save and reopen in another tab.
-- Import a portable definition and check all ordered seeds. A missing draft must offer recovery without substituting a different study. Stop at the approval boundary.
-- Open an existing job, check the attempt against its saved progress and use Open results. Change the held-out draw, reload, open Decisions and return. Verify that the job, learner and selected draw still match.
-- Inspect every lane, follow a citation and recheck a missing source. Confirm that an interruption explains what remains saved and how to proceed. Use simulated responses for failure, cancellation and cloud actions.
-
-Keep help readable on hover and focus. Test Escape and focus restoration, including dialogs. Check keyboard operation at 200% zoom, table headers on narrow screens, and readable error text with an action that reaches the problem. Preserve the existing command line, approvals and saved workspace formats.
+For an affected screen, check keyboard navigation, focus after closing dialogs, accessible names, chart alternatives and legible warnings at narrow widths and 200% zoom. Inspect the rendered result as well as the automated checks. Use simulated responses for cloud actions and failures such as a lost reply. Never repeat a live submission to test recovery.
 
 ### Workbench release checklist
 
-Keep a release record outside the public package. Give each check an owner, expected outcome, candidate commit, wheel digest, command, fixture and observed result. Include the failure evidence and the successful retest. Separate simulated checks from real execution and state the platforms you could not exercise.
+1. Build from the committed tree. Check the distributions and install the wheel outside the checkout. Run the integrated Python suite once against the source tests with the required optional dependencies. Use `python -m pytest -q -rs` and verify that Python imports the installed package. Assign each affected browser journey once.
+2. Have an independent reviewer challenge the affected outcomes. For example, try a conflicting edit in a second tab or a changed configuration after approval. Check the proposed remedy, preserved values and accessible feedback. Combine visual inspection with an accessibility scan for affected screens.
+3. Keep the candidate revision, wheel digest, commands, outcomes and limits together in a private release record. Reuse results for the same candidate and inputs. After a correction, record the original failure, what changed and the affected checks repeated. Resolve material gaps with the reviewer and release lead before publication.
+4. Check the installed guide, examples, screenshots, website and PDF against the verified workflows. After publication, verify public downloads and checksums, then confirm the published installation and the affected workflows. Keep study data, local paths and machine identifiers private.
 
-1. Ask a reviewer other than the implementer to challenge every journey with an operator question and a counterexample. Exercise each answer on the candidate. Include lost replies, two tabs, wrong IDs, late status updates and moved or damaged evidence. Check that the documented remedy works from the screen where the problem appears.
-2. Build from the committed tree. Install the wheel outside the checkout. Verify the packaged assets and run the browser suites, including authoring, execution, analysis and operator cases. The browser tests need Playwright and a local browser. Run the evidence suite from the GUI asset directory. Use temporary workspaces and intercepted actions. Keep ordinary checks independent of training or provider accounts.
-3. Check breadth and readability in the rendered product. Walk the main tasks with the keyboard at native browser zoom of 200%, narrow width and normal desktop size. Check accessible names, order, focus return, chart alternatives, long warnings, obstructed controls and independent log scrolling. Combine visual inspection with an automated accessibility scan.
-4. For the 0.6.0 workload gate, retain the approved five-leg 1,500 × 3,600-second study. Reconcile the implementation used for training, settings, ordered seeds, attempt, 900,000 decisions, 300 checkpoints, validation and held-out traffic, report and recording hashes. Inspect a relocated copy. Match first, middle, final and a preselected interior extreme against source observations, pinned values, downloads and saved citations. Never repeat a live submission to test recovery.
-5. Have the documentation writer check the installed guide, operator questions, examples, screenshot labels, website and PDF. Require independent tester and project lead review. A missing answer, unresolved finding, failed retest, stale candidate hash or missing evidence keeps the release open. Demonstrate that the gate rejects each failure before relying on it.
-6. Recheck the exact packages, version, public downloads, checksums, manual and installed journeys after publication. Keep study data, machine identifiers and local paths out of the public files.
+For compatibility work, use an existing disposable study when available. Preserve the original and compare the reopened settings and ordered results. If a historical input is unavailable, report that limit. The 1,500-episode study used for 0.6.0 was specific to that release.

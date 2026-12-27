@@ -213,7 +213,6 @@ const field = (page, key) => page.locator('[data-field="' + key + '"]');
 const navigate = (page, name) => page.getByRole('navigation', { name: 'Workbench' })
   .getByRole('button', { name, exact: true });
 const reviewButton = page => page.locator('#studio').getByRole('button', { name: /Review & jobs/ });
-const help = (page, label) => page.getByRole('button', { name: label });
 
 async function assertReflow(page) {
   const widths = await page.evaluate(() => ({ viewport: innerWidth, document: document.documentElement.scrollWidth }));
@@ -283,4 +282,20 @@ async function captureFrame(page,name,zoom,anchor,block='center') {
     await writeFile(path.join(process.env.JUNCTIONRL_SHOTS,name+'.png'),Buffer.from(data,'base64'));
 }
 
-module.exports = {zoomEdge, captureFrame, gui, pythonEnv, fixtureScript, startWorkbench, field, navigate, reviewButton, help, assertReflow};
+// Intercepted suites can share the process. Each test still owns its cookies,
+// storage, routes and pages. Never share the persistent native-zoom profile.
+function mockContexts() {
+  let browser;
+  require('node:test').after(async () => (await browser)?.close());
+  return async (t, viewport) => {
+    browser ??= require('playwright').chromium.launch({
+      channel: process.platform === 'win32' ? 'msedge' : undefined,
+      args: ['--disable-gpu', '--disable-background-networking']
+    });
+    const context = await (await browser).newContext({serviceWorkers:'block', viewport});
+    t.after(() => context.close());
+    return context;
+  };
+}
+
+module.exports = {mockContexts, zoomEdge, captureFrame, gui, pythonEnv, fixtureScript, startWorkbench, field, navigate, reviewButton, assertReflow};

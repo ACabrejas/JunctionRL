@@ -33,6 +33,11 @@ def names(text):
     return set(re.findall(r"`([^`\n]+)`", text))
 
 
+def first_column(text):
+    """Only code entries identify items. Ignore headers and examples in the prose."""
+    return names("\n".join(re.findall(r"^\|[ \t]*(`[^|\n]*)\|", text, re.M)))
+
+
 def test_component_routes():
     rows = [row for row in section("Source map").splitlines() if row.startswith("| [")]
     documented = []
@@ -57,7 +62,7 @@ def test_command_routes(capsys):
     reference = section("Public commands")
     declared = PROJECT["project"]["scripts"]
     primary = {name: target for name, target in declared.items() if name.startswith("junctionrl")}
-    documented = dict(re.findall(r"^\| `([\w-]+)` \| `([\w.:]+)` \|", reference, re.M))
+    documented = dict(re.findall(r"^\|\s*`([\w-]+)`\s*\|\s*`([\w.:]+)`\s*\|", reference, re.M))
     assert {name: target for name, target in documented.items() if name.startswith("junctionrl")} == primary
     # Only commands shipped under the original package name have aliases.
     assert declared == primary | {"rl-tsc" + suffix: primary["junctionrl" + suffix]
@@ -78,20 +83,18 @@ def test_command_routes(capsys):
         cli.main(["--help"])
     assert exit_info.value.code == 0
     commands = re.search(r"\{([\w,-]+)\}", capsys.readouterr().out)[1].split(",")
-    routes = reference.split("| Under `junctionrl`", 1)[1].split("Additional modules")[0]
-    command_cells = [row.split("|")[1] for row in routes.splitlines() if row.startswith("| `")]
-    assert set(commands) == names("\n".join(command_cells))
+    assert set(commands) == first_column(reference) - primary.keys()
 
 
 def test_method_levels_and_options():
     code = ast.parse((PACKAGE / "batch_learning.py").read_bytes())
     offline = next(ast.literal_eval(n.value) for n in code.body
                    if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "METHODS" for t in n.targets))
-    online_rows, batch_rows = section("Algorithm acceptance").split("| Batch methods")
-    assert set(REGISTRY) == names(online_rows)
-    assert set(offline) == names(batch_rows)
+    online_rows, batch_rows = section("Algorithm acceptance").split("Batch methods")
+    assert set(REGISTRY) == first_column(online_rows)
+    assert set(offline) == first_column(batch_rows)
     options = set().union(*(algorithm.parameters for algorithm in REGISTRY.values()))
-    assert options == names(section("Algorithm parameters").split("| Keys under", 1)[1])
+    assert options == first_column(section("Algorithm parameters"))
 
 
 def test_configuration_keys(monkeypatch):

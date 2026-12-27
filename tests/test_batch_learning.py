@@ -33,20 +33,39 @@ def collection(path, *, scenario="fixture", modify=None, **metadata):
     return OfflineData([path])
 
 
-@pytest.mark.parametrize("change", [{"scale": 2}, {"discount_s": 15}])
-def test_nested_interval_reward_compatibility(tmp_path, change):
+@pytest.fixture(scope="module")
+def interval_data(tmp_path_factory):
     interval = dict(objective="queue", scale=1, discount_s=30)
-    for path, options in (("a", interval), ("b", {**interval, **change}), ("c", interval)):
-        collection(tmp_path / path, reward="interval/queue", interval_reward=options)
+    path = tmp_path_factory.mktemp("interval")
+    collection(path, reward="interval/queue", interval_reward=interval)
+    return path, interval
+
+
+@pytest.mark.parametrize("change", [{"scale": 2}, {"discount_s": 15}])
+def test_nested_interval_reward_compatibility(tmp_path, interval_data, change):
+    path, interval = interval_data
+    collection(tmp_path, reward="interval/queue", interval_reward={**interval, **change})
     with pytest.raises(ValueError, match="reward definition"):
-        fit(OfflineData([tmp_path / "a", tmp_path / "b"]), "fqi", n_actions=2, epochs=1)
-    model = fit(OfflineData([tmp_path / "a", tmp_path / "c"]), "fqi", n_actions=2, epochs=1)
+        fit(OfflineData([path, tmp_path]), "fqi", n_actions=2, epochs=1)
+
+
+def test_matching_interval_rewards(interval_data, tmp_path):
+    path, interval = interval_data
+    collection(tmp_path, reward="interval/queue", interval_reward=interval)
+    model = fit(OfflineData([path, tmp_path]), "fqi", n_actions=2, epochs=1)
     assert model.config["task"]["interval_reward"] == interval
 
 
+@pytest.fixture(scope="module")
+def baseline_records(tmp_path_factory):
+    path = tmp_path_factory.mktemp("baseline")
+    collection(path)
+    return path
+
+
 @pytest.mark.parametrize("method", METHODS)
-def test_fit_round_trip_determinism_and_family_partitions(method, tmp_path):
-    data = collection(tmp_path / "one")
+def test_fit_round_trip_determinism_and_family_partitions(method, tmp_path, baseline_records):
+    data = OfflineData([baseline_records])
     options = dict(n_actions=2, epochs=2, batch_size=4, validation=0.2)
     if method == "fqe":
         options.update(target_policy=lambda _: 1, target_name="constant-1")
@@ -99,9 +118,9 @@ def test_fit_round_trip_determinism_and_family_partitions(method, tmp_path):
         assert restored.action_values([1, 2]) == model.action_values([1, 2]) == other.action_values([1, 2])
 
 
-def test_validation_metrics_use_held_out_families_without_fitting(tmp_path):
+def test_validation_metrics_use_held_out_families_without_fitting(tmp_path, baseline_records):
     kwargs = dict(n_actions=2, validation=.2, epochs=2)
-    model = fit(collection(tmp_path / "one"), "bc", **kwargs)
+    model = fit(OfflineData([baseline_records]), "bc", **kwargs)
 
     def change_validation(i, row):
         if f"root-{i}" in model.split.validation:
@@ -116,9 +135,9 @@ def test_validation_metrics_use_held_out_families_without_fitting(tmp_path):
         assert torch.equal(first, second)
 
 
-def test_rms_uses_training_rewards_and_preserves_recorded_units(tmp_path):
+def test_rms_uses_training_rewards_and_preserves_recorded_units(tmp_path, baseline_records):
     options = dict(n_actions=2, validation=.2, epochs=1, reward_scale="rms")
-    model = fit(collection(tmp_path / "one"), "fqi", **options)
+    model = fit(OfflineData([baseline_records]), "fqi", **options)
 
     def change_held_out(i, row):
         if f"root-{i}" not in model.split.train:
@@ -142,8 +161,8 @@ def constant_heads(model):
         model._heads["q"][-1].bias.copy_(torch.tensor([1., 4.]))
 
 
-def test_target_actions_terminal_and_truncation(tmp_path):
-    data = collection(tmp_path / "records")
+def test_target_actions_terminal_and_truncation(baseline_records):
+    data = OfflineData([baseline_records])
     target = lambda obs: 0
     model = fit(data, "fqe", n_actions=2, gamma_per_second=0.5, epochs=1,
                 target_policy=target, target_name="hold")
@@ -165,8 +184,8 @@ def test_target_actions_terminal_and_truncation(tmp_path):
     assert q_loss(truncated, None) == (2 + .5**3 * 4 - 1)**2
 
 
-def test_conservative_penalty_expectile_and_bcq_support(tmp_path):
-    data = collection(tmp_path / "records")
+def test_conservative_penalty_expectile_and_bcq_support(baseline_records):
+    data = OfflineData([baseline_records])
     model = fit(data, "cql", n_actions=2, epochs=1, alpha=2)
     constant_heads(model)
     losses = _losses(model, model._heads, [decision(0)], None)
@@ -190,9 +209,10 @@ def test_conservative_penalty_expectile_and_bcq_support(tmp_path):
     ("bc", {"batch_size": 0}), ("cql", {"learning_rate": True}),
     ("bc", {"reward_scale": "rms"}), ("fqi", {"reward_scale": "bad"}),
 ])
-def test_bad_options(method, kwargs, tmp_path):
+def test_bad_options(method, kwargs, baseline_records):
+    data = OfflineData([baseline_records])
     with pytest.raises(ValueError):
-        fit(collection(tmp_path), method, n_actions=2, **kwargs)
+        fit(data, method, n_actions=2, **kwargs)
 
 
 def test_reject_mixed_task_and_vector_actions(tmp_path):

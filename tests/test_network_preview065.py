@@ -94,8 +94,10 @@ def _config(algorithm_name: str, *, kind="junction", scenario="protected_cross",
     ))
 
 
-def _instantiate_and_count(config: dict, preview: dict):
-    """Instantiate the real provider policy (no training) and count unique trainable & target tensors."""
+def _checked_preview(config: dict):
+    """Compare the preview with a real policy, its optimizer and any target networks."""
+    preview = network_preview(config)
+    assert preview["exact"] is True
     name = config["algorithm"]["name"]
     spec = REGISTRY[name]
     model_cls = ALGORITHMS[name]
@@ -123,7 +125,9 @@ def _instantiate_and_count(config: dict, preview: dict):
             if id(param) not in opt_seen:
                 opt_seen.add(id(param))
                 opt_params += param.numel()
-    return trainable, opt_params, target
+    assert preview["total_trainable_parameters"] == trainable == opt_params
+    assert preview["excluded_target_parameters"] == target
+    return preview
 
 
 def test_network_preview_imports_no_heavy_backends_and_preserves_rng():
@@ -165,36 +169,40 @@ def test_network_preview_imports_no_heavy_backends_and_preserves_rng():
 def test_all_registered_algorithms_default_and_empty_match_real_tensors(algorithm_name):
     for policy_kwargs in (None, dict(net_arch=[])):
         cfg = _config(algorithm_name, policy_kwargs=policy_kwargs)
-        preview = network_preview(cfg)
-        assert preview["exact"] is True
-        trainable, opt_params, target = _instantiate_and_count(cfg, preview)
-        assert preview["total_trainable_parameters"] == trainable == opt_params
-        assert preview["excluded_target_parameters"] == target
+        preview = _checked_preview(cfg)
         assert preview["summary_text"] and preview["diagram_text"]
         assert json.loads(json.dumps(preview, allow_nan=False)) == preview
 
 
-@pytest.mark.parametrize("algorithm_name", ["ppo", "a2c", "trpo", "maskable_ppo", "recurrent_ppo"])
-@pytest.mark.parametrize("policy_kwargs, expected_preset", [
-    (dict(net_arch=[32, 32], activation_fn="tanh"), "small"),
-    (dict(net_arch=[64, 64], activation_fn="relu", ortho_init=False), "medium"),
-    (dict(net_arch=[128, 128], activation_fn="leaky_relu"), "large"),
-    (dict(net_arch=[128, 64, 32], activation_fn="elu"), "deep"),
-    (dict(net_arch=dict(pi=[32], vf=[128, 64]), activation_fn="gelu"), "custom"),
-    (dict(net_arch=dict(pi=[48]), activation_fn="silu"), "custom"),
-    (dict(net_arch=dict(vf=[48])), "custom"),
-    (dict(net_arch=[dict(pi=[32], vf=[64])]), "custom"),
-    (dict(net_arch=None, share_features_extractor=False, optimizer_kwargs=dict(eps=1e-5)), "default"),
+# PPO, A2C and TRPO share SB3's ActorCriticPolicy. Maskable PPO parses legacy
+# widths separately. Recurrent PPO rebuilds its optimizer after adding memory.
+@pytest.mark.parametrize("algorithm_name, policy_kwargs, expected_preset", [
+    ("ppo", dict(net_arch=[32, 32], activation_fn="tanh"), "small"),
+    ("a2c", dict(net_arch=[64, 64], activation_fn="relu", ortho_init=False), "medium"),
+    ("trpo", dict(net_arch=[128, 128], activation_fn="leaky_relu"), "large"),
+    ("maskable_ppo", dict(net_arch=[128, 64, 32], activation_fn="elu"), "deep"),
+    ("recurrent_ppo", dict(net_arch=dict(pi=[32], vf=[128, 64]), activation_fn="gelu"), "custom"),
+    ("ppo", dict(net_arch=dict(pi=[48]), activation_fn="silu"), "custom"),
+    ("maskable_ppo", dict(net_arch=dict(vf=[48])), "custom"),
+    ("trpo", dict(net_arch=[dict(pi=[32], vf=[64])]), "custom"),
+    ("maskable_ppo", dict(net_arch=[dict(pi=[32], vf=[64])]), "custom"),
 ])
 def test_actor_critic_shapes_activations_and_split_branches_match_tensors(algorithm_name, policy_kwargs, expected_preset):
     cfg = _config(algorithm_name, scenario="arterial_cross", policy_kwargs=policy_kwargs)
-    preview = network_preview(cfg)
-    assert preview["exact"] is True
+    preview = _checked_preview(cfg)
     assert preview["preset"] == expected_preset
+    assert preview["activation_fn"] == policy_kwargs.get("activation_fn", "tanh")
     assert preview["independent_weights"] is True
-    trainable, opt_params, target = _instantiate_and_count(cfg, preview)
-    assert preview["total_trainable_parameters"] == trainable == opt_params
-    assert preview["excluded_target_parameters"] == target == 0
+    assert preview["excluded_target_parameters"] == 0
+
+
+@pytest.mark.parametrize("algorithm_name", ["ppo", "a2c", "maskable_ppo", "recurrent_ppo"])
+def test_separate_feature_extractors_with_default_widths_match_optimizer(algorithm_name):
+    options = dict(net_arch=None, share_features_extractor=False, optimizer_kwargs=dict(eps=1e-5))
+    preview = _checked_preview(_config(algorithm_name, scenario="arterial_cross", policy_kwargs=options))
+    assert preview["preset"] == "default"
+    assert preview["independent_weights"] is True
+    assert preview["excluded_target_parameters"] == 0
 
 
 @pytest.mark.parametrize("policy_kwargs, expected_shared, expected_proj", [
@@ -205,17 +213,14 @@ def test_actor_critic_shapes_activations_and_split_branches_match_tensors(algori
 ])
 def test_recurrent_ppo_lstm_variants_and_shared_parameter_accounting(policy_kwargs, expected_shared, expected_proj):
     cfg = _config("recurrent_ppo", scenario="urban_t", policy_kwargs=policy_kwargs)
-    preview = network_preview(cfg)
-    assert preview["exact"] is True
+    preview = _checked_preview(cfg)
     assert preview["recurrent"]["shared"] is expected_shared
     assert preview["recurrent"]["critic_projection"] is expected_proj
     if expected_shared:
         assert preview["shared_parameters"] == preview["recurrent"]["actor_parameters"]
     else:
         assert preview["shared_parameters"] == 0
-    trainable, opt_params, target = _instantiate_and_count(cfg, preview)
-    assert preview["total_trainable_parameters"] == trainable == opt_params
-    assert target == 0
+    assert preview["excluded_target_parameters"] == 0
 
 
 @pytest.mark.parametrize("algorithm_name, policy_kwargs, extra_params", [
@@ -230,8 +235,7 @@ def test_recurrent_ppo_lstm_variants_and_shared_parameter_accounting(policy_kwar
 ])
 def test_off_policy_heads_noisy_dueling_quantiles_and_sac_match_tensors(algorithm_name, policy_kwargs, extra_params):
     cfg = _config(algorithm_name, scenario="arterial_cross", policy_kwargs=policy_kwargs, extra_params=extra_params)
-    preview = network_preview(cfg)
-    assert preview["exact"] is True
+    preview = _checked_preview(cfg)
     if algorithm_name in ("dueling_dqn", "double_dueling_dqn", "rainbow"):
         assert preview["shared_trunk"] is not None
         assert preview["shared_parameters"] == preview["shared_trunk"]["parameters"] > 0
@@ -241,9 +245,7 @@ def test_off_policy_heads_noisy_dueling_quantiles_and_sac_match_tensors(algorith
         assert preview["quantiles"] == 50
     if algorithm_name == "discrete_sac":
         assert preview["independent_weights"] is True and len(preview["branches"]) == 3
-    trainable, opt_params, target = _instantiate_and_count(cfg, preview)
-    assert preview["total_trainable_parameters"] == trainable == opt_params
-    assert preview["excluded_target_parameters"] == target == trainable
+    assert preview["excluded_target_parameters"] == preview["total_trainable_parameters"]
 
 
 @pytest.mark.parametrize("kwargs, expected_raw, expected_encoded, expected_action", [
@@ -266,14 +268,11 @@ def test_off_policy_heads_noisy_dueling_quantiles_and_sac_match_tensors(algorith
 ])
 def test_environment_encodings_and_action_spaces_match_tensors(kwargs, expected_raw, expected_encoded, expected_action):
     cfg = _config("ppo", policy_kwargs=dict(net_arch=[32, 32], activation_fn="tanh"), **kwargs)
-    preview = network_preview(cfg)
-    assert preview["exact"] is True
+    preview = _checked_preview(cfg)
     assert preview["raw_input_dim"] == expected_raw
     assert preview["input_dim"] == expected_encoded
     assert preview["action_space"] == expected_action
-    trainable, opt_params, target = _instantiate_and_count(cfg, preview)
-    assert preview["total_trainable_parameters"] == trainable == opt_params
-    assert target == 0
+    assert preview["excluded_target_parameters"] == 0
 
 
 def _assert_unknown_preview(case):
@@ -328,13 +327,9 @@ def test_honest_unknowns_on_custom_or_unsupported_forms():
 @pytest.mark.parametrize("preset_name", ["demo", "research", "tempe_i744"])
 def test_builtin_presets_and_four_shape_tanh_example_match_tensors(preset_name):
     cfg = get_preset(preset_name)
-    preview = network_preview(cfg)
-    assert preview["exact"] is True
+    preview = _checked_preview(cfg)
     assert preview["status"] == "default"
     assert preview["preset"] == "default"
-    trainable, opt_params, target = _instantiate_and_count(cfg, preview)
-    assert preview["total_trainable_parameters"] == trainable == opt_params
-    assert preview["excluded_target_parameters"] == target
 
 
 def test_four_shape_tanh_comparison_example_counts():
@@ -346,16 +341,13 @@ def test_four_shape_tanh_comparison_example_counts():
         cfg = deepcopy(base)
         cfg["algorithm"]["parameters"]["policy_kwargs"]["net_arch"] = widths
         cfg = normalize(cfg)
-        preview = network_preview(cfg)
-        assert preview["exact"] is True
+        preview = _checked_preview(cfg)
         assert preview["preset"] == expected_preset
         assert preview["activation_fn"] == "tanh"
         assert preview["input_dim"] == 33
         assert preview["action_space"] == dict(type="discrete", dims=[8], total_outputs=8)
-        trainable, opt_params, target = _instantiate_and_count(cfg, preview)
-        assert preview["total_trainable_parameters"] == trainable == opt_params
-        assert target == 0
-        counts.append(trainable)
+        assert preview["excluded_target_parameters"] == 0
+        counts.append(preview["total_trainable_parameters"])
     # 33 inputs, 8 actions, 1 value (independent Actor & Value MLPs):
     # [32,32] -> 4,585 | [64,64] -> 13,257 | [128,128] -> 42,889 | [128,64,32] -> 29,673
     assert counts == [4585, 13257, 42889, 29673]

@@ -124,6 +124,7 @@ def check(directory):
             "tests/gui-study.cjs",
             "tests/gui-journeys.cjs",
             "tests/gui-junction.cjs",
+            "tests/gui-network.cjs",
             "docs/gui.md",
             "docs/gui/overview.png",
             "docs/install.md",

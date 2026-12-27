@@ -20,28 +20,24 @@ def _with_committed_history(folder):
                     row["inserted"] = 99
         write_json(path, measurements)
     scores = _checkpoint_evidence(run, prior_episode=2, records=list(range(1, 7)))
-    _write_and_rehash(run / "checkpoint-validation.json", scores)
-    return job, run
+    return job, run, scores
 
 
 def test_complete_committed_validation_matrix(tmp_path):
-    job, _ = _with_committed_history(tmp_path)
+    job, run, scores = _with_committed_history(tmp_path)
+    _write_and_rehash(run / "checkpoint-validation.json", scores)
     output = results(tmp_path, job, ["vehicle_time_loss_s"])
     assert output["complete"], output["variants"]
 
 
-@pytest.mark.parametrize("fault", ["empty", "missing", "duplicate", "held-out",
-                                   "wrong-decisions", "wrong-phase", "wrong-route"])
+@pytest.mark.parametrize("fault", ["empty", "duplicate", "held-out", "wrong-decisions", "wrong-phase"])
 def test_current_hashes_do_not_excuse_bad_checkpoint_scores(tmp_path, fault):
-    job, run = _with_committed_history(tmp_path)
-    path = run / "checkpoint-validation.json"
-    scores = read_json(path)
+    job, run, scores = _with_committed_history(tmp_path)
     rows = scores["pairs"]
     if fault == "empty":
         rows.clear()
-    elif fault == "missing":
-        rows.pop(0)
     elif fault == "duplicate":
+        # Preserve cardinality so checking only the reported row count cannot pass.
         rows[-1] = rows[0].copy()
     elif fault == "held-out":
         rows[0]["traffic_seed"] = 24
@@ -49,9 +45,7 @@ def test_current_hashes_do_not_excuse_bad_checkpoint_scores(tmp_path, fault):
         rows[0]["decisions"] += 1
     elif fault == "wrong-phase":
         scores["phase"] = "evaluation"
-    elif fault == "wrong-route":
-        rows[0]["metrics"]["routes_sha256"] = "f" * 64
-    _write_and_rehash(path, scores)
+    _write_and_rehash(run / "checkpoint-validation.json", scores)
     output = results(tmp_path, job, ["vehicle_time_loss_s"])
     assert not output["complete"]
     variant = output["variants"][0]
@@ -61,19 +55,9 @@ def test_current_hashes_do_not_excuse_bad_checkpoint_scores(tmp_path, fault):
     assert not output["comparisons"]
 
 
-def test_impossible_traffic_counts_in_unrequested_metric(tmp_path):
-    job, run = _with_committed_history(tmp_path)
-    path = run / "evaluation.json"
-    data = read_json(path)
-    next(iter(data["pairs"][0]["policies"].values()))["arrived"] = 100
-    _write_and_rehash(path, data)
-    output = results(tmp_path, job, ["vehicle_time_loss_s"])
-    assert not output["complete"]
-    assert output["variants"][0]["exclusion"]
-
-
 def test_report_summary_cannot_contradict_held_out_rows(tmp_path):
-    job, run = _with_committed_history(tmp_path)
+    job = _job(tmp_path, count=1)
+    run = tmp_path / "variant-1"
     path = run / "report.json"
     report = read_json(path)
     evaluation = read_json(run / "evaluation.json")
@@ -86,11 +70,14 @@ def test_report_summary_cannot_contradict_held_out_rows(tmp_path):
         loss = evaluation["pairs"][0]["policies"][seed]["vehicle_time_loss_s"]
         delta = loss - 5
         policy["paired_differences"] = {
-            key: dict(vehicle_time_loss_s=dict(pairs=2, mean_delta=delta, min_delta=delta, max_delta=delta))
+            key: dict(scheduled=dict(pairs=2, mean_delta=0, min_delta=0, max_delta=0),
+                      vehicle_time_loss_s=dict(pairs=2, mean_delta=delta, min_delta=delta, max_delta=delta))
             for key in ("fixed", "queue")
         }
+    _write_and_rehash(path, report)
+    assert results(tmp_path, job, ["vehicle_time_loss_s"])["complete"]
     report["policies"][0]["paired_differences"]["fixed"]["vehicle_time_loss_s"]["mean_delta"] = 999
     _write_and_rehash(path, report)
     output = results(tmp_path, job, ["vehicle_time_loss_s"])
     assert not output["complete"]
-    assert output["variants"][0]["exclusion"]
+    assert "summary disagrees" in output["variants"][0]["exclusion"]

@@ -23,14 +23,13 @@ def test_navigation_and_local_images():
 
 def test_online_method_reference():
     text = (DOCS / "methods.md").read_text(encoding="utf8")
-    assert set(REGISTRY) <= set(re.findall(r"\| `([a-z0-9_]+)` \|", text))
+    assert set(REGISTRY) <= set(re.findall(r"^\|\s*`([a-z0-9_]+)`\s*\|", text, re.M))
 
 
 def test_all_reward_headings():
     text = (DOCS / "reward-reference.md").read_text(encoding="utf8")
     names = re.findall(r"^## ([a-z0-9_]+)$", text, re.MULTILINE)
-    assert len(names) == len(REWARD_CATALOG)
-    assert set(names) == set(REWARD_CATALOG)
+    assert sorted(names) == sorted(REWARD_CATALOG)
 
 
 def test_reward_formulas_and_examples_current():

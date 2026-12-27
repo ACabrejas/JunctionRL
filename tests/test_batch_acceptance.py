@@ -209,8 +209,9 @@ def quoted(client, receipt):
     return client.batch("current", jobId=ids(receipt)["jobId"])
 
 
-def prepare(client):
-    return client.batch("prepare", definition=client.study(), variant=2, target=TARGET)
+def prepare(client, study=None):
+    return client.batch("prepare", definition=client.study() if study is None else study,
+                        variant=2, target=TARGET)
 
 
 @pytest.mark.parametrize("flags,enabled,live", [
@@ -326,13 +327,14 @@ def test_preview_and_reopen(tmp_path):
         capabilities = api.request("/batch-capabilities")
         assert capabilities == dict(enabled=True, live=False, simulated=False)
         assert capabilities["simulated"] is False
-        receipt = quoted(api, prepare(api))
+        study = api.study()
+        receipt = quoted(api, prepare(api, study))
         assert receipt["state"] == "PREPARED" and receipt["local_verified"] is False
         review = receipt["review"]
         plan = json.loads(review["files"]["plan.json"])
         assert plan["workers"] == 1 and review["variant"] == 2
-        assert plan["resolved"] == api.study()["variants"][1]["config"]
-        assert prepare(api) == receipt
+        assert plan["resolved"] == study["variants"][1]["config"]
+        assert prepare(api, study) == receipt
         api.reject("submit", **approval(receipt))
         for action in ("refresh", "cancel", "open"):
             api.reject(action, **ids(receipt))
@@ -356,14 +358,15 @@ def test_spending_toggle_reconnect_and_cancel(tmp_path):
                                            revision=settings["revision"]),
                        **{"X-JunctionRL-Settings-Session": settings["session"]})
     with session(tmp_path, transport) as api:
-        initial = prepare(api)
+        study = api.study()
+        initial = prepare(api, study)
         assert initial["budget"]["enabled"] is False
         assert initial["budget"]["limit"] == "100"
         api.batch("quote", **ids(initial), review_sha256=initial["review_sha256"],
                   currency="EUR", amount="1.25", assumptions="Gross cost before credits.")
         api.reject("submit", **ids(initial), approved_sha256=initial["review_sha256"])
         budget.configure(tmp_path, enabled=True, currency="EUR", limit="100")
-        reviewed = prepare(api)
+        reviewed = prepare(api, study)
         assert reviewed["budget"]["allowed"]
         assert transport.calls == []
 
@@ -373,11 +376,12 @@ def test_spending_toggle_reconnect_and_cancel(tmp_path):
         api.reject("submit", **approval(reviewed))
 
     with session(tmp_path, transport) as api:
-        assert prepare(api)["budget"]["enabled"] is False
+        study = api.study()
+        assert prepare(api, study)["budget"]["enabled"] is False
         budget.configure(tmp_path, enabled=True, currency="EUR", limit="100")
         api.reject("submit", **approval(reviewed))
         assert transport.calls == []
-        current = prepare(api)
+        current = prepare(api, study)
         assert current["budget"]["approval"] != reviewed["budget"]["approval"]
         assert api.batch("submit", **approval(current))["state"] == "RUNNING"
         budget.configure(tmp_path, enabled=False, currency="EUR", limit="100")
