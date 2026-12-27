@@ -15,7 +15,7 @@ import tarfile
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from . import budget, build_plan, evidence, journals, readiness
+from . import _imported_bundle, budget, build_plan, evidence, journals, readiness
 from ..experiments.algorithms import REGISTRY
 from ..experiments.receipts import _REQUIRED
 
@@ -53,6 +53,31 @@ def _bound_account(review):
     if account_digest(account) != review["account_sha256"]:
         raise ValueError("Google Cloud account changed. Reconnect to the reviewed account.")
     return account
+
+
+def check_transfer(review, transfer_sha256):
+    """Consent covers only this approved attempt's embedded network and route sources."""
+    expected = review.get("import_sha256")
+    if expected != transfer_sha256:
+        raise ValueError("Confirm transfer of the exact reviewed imported junction for this attempt.")
+
+
+def _validate_transfer_files(review, transfer_sha256):
+    check_transfer(review, transfer_sha256)
+    files = review["files"]
+    plan = json.loads(files["plan.json"])
+    bundle = _imported_bundle(plan["resolved"])
+    if bundle is None:
+        if transfer_sha256 is not None or "import_sha256" in plan:
+            raise ValueError("Unexpected imported junction transfer request.")
+        return
+    from ..import_bundle import validate_bundle
+
+    _validate(transfer_sha256, r"[0-9a-f]{64}", "import transfer digest")
+    if (plan.get("import_sha256") != transfer_sha256
+            or validate_bundle(bundle)["sha256"] != transfer_sha256
+            or _digest(files[plan["input"]]) != plan["input_sha256"]):
+        raise ValueError("Imported junction differs from the authorised transfer.")
 
 
 def _check_submission(review):
@@ -468,6 +493,9 @@ class BatchOperator:
         job["allocationPolicy"]["serviceAccount"]["email"] = service_account
         review = dict(job_id=uuid4().hex, project=project, region=region, bucket=bucket,
                       files=files, job=job, definition_id=definition_id, variant=variant)
+        plan = json.loads(files["plan.json"])
+        if "import_sha256" in plan:
+            review["import_sha256"] = plan["import_sha256"]
         if account is not None:
             review["account_sha256"] = account_digest(account)
         with self._db() as db:
@@ -547,7 +575,7 @@ class BatchOperator:
                           "--location=" + review["region"], "--format=json", *args, account=account)
 
     @_exclusive
-    def submit(self, approved_sha256):
+    def submit(self, approved_sha256, *, transfer_sha256=None):
         """Stage once. Any ambiguous submission must be reconciled by polling."""
         receipt = self.current()
         if not receipt or receipt["state"] != "PREPARED":
@@ -561,6 +589,7 @@ class BatchOperator:
         allowance = self.budget()
         if not allowance["allowed"] or allowance["approval"] != approved_sha256:
             raise ValueError("Approval must match the pending review and current cloud budget.")
+        _validate_transfer_files(review, transfer_sha256)
         with TemporaryDirectory() as folder:
             root = Path(folder)
             for name, data in review["files"].items():
@@ -573,8 +602,9 @@ class BatchOperator:
                 account = _check_submission(review)
             # Commit exposure before the first possible transfer, including uncertain outcomes.
             budget.reserve(self.workspace, review, digest, approved_sha256, unstaged=True)
+            disclosure = {"transfer_sha256": transfer_sha256} if transfer_sha256 else {}
             self._update(receipt, state="STAGING", approved_sha256=approved_sha256,
-                         approved_budget=allowance)
+                         approved_budget=allowance, **disclosure)
             try:
                 budget.recheck(self.workspace, digest, approved_sha256, start_staging=True)
                 self._call(review, "storage", "cp", "--if-generation-match=0",

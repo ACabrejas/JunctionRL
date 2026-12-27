@@ -249,7 +249,7 @@ window.Workbench=(()=>{
     if(page==='data'||page==='report')return resources(page);
     if(page==='compare')return chosen.length>=2?comparison():library();
     const ref=query.get('run');
-    const fresh=['#designer/new-demo','#designer/new-research','#designer/new-tempe_i744','#review/import'].includes(location.hash);
+    const fresh=location.hash.startsWith('#designer/junction-')||['#designer/new-demo','#designer/new-research','#designer/new-tempe_i744','#review/import'].includes(location.hash);
     const source=ref!==null?byKey(ref):fresh?items.find(r=>r.template&&usable(r)):items[current];
     if(!source||!usable(source)){
       library();
@@ -776,9 +776,59 @@ window.Workbench=(()=>{
       <button type="button" id="wb-tour">${icon('info')} First study walkthrough</button></div>
       <div class="wb-options">${choices.map(([key,symbol,label,scope,body])=>`
         <button data-new-study="${key}">${icon(symbol,23)}<b>${label}</b><small>${scope}</small><span>${body}</span></button>`).join('')}
-      </div></section>`;
+      </div>
+      <section class="wb-junctions" aria-labelledby="junctionsTitle">
+        <div class="wb-start-head"><div><h3 id="junctionsTitle">SUMO junctions</h3>
+          <p>Use one signalised junction with fixed routes or generate traffic from turning proportions.</p></div>
+          <button type="button" id="importJunction">Import SUMO junction</button></div>
+        <div id="junctionCatalog" aria-live="polite"></div>
+      </section></section>`;
+  }
+  function bindJunctions(){
+    const catalog=$('#junctionCatalog');
+    let serial=0;
+    async function load(saved){
+      const id=++serial;
+      try{
+        const entries=await api('/junctions');
+        if(id!==serial||!catalog.isConnected)return;
+        const selected=saved?.bundle?.sha256;
+        catalog.innerHTML=entries.map(({name,sha256,check})=>{
+          if(!/^[a-f0-9]{64}$/.test(sha256))throw Error();
+          return `<div class="wb-junction">
+            <div><b>${sha256===selected?'Saved · ':''}${esc(name)}</b>
+            <small>Local check passed · ${esc(check.seconds)} s · SHA-256 ${esc(sha256.slice(0,12))}</small></div>
+            <button data-use-junction="${sha256}">Use in Designer</button>
+            <button data-export-junction="${sha256}">Export bundle</button></div>`;
+        }).join('');
+        for(const button of catalog.querySelectorAll('[data-use-junction]'))button.onclick=()=>{
+          history.pushState(null,'','/#designer/junction-'+button.dataset.useJunction);
+          dispatch();
+        };
+        for(const button of catalog.querySelectorAll('[data-export-junction]'))button.onclick=async()=>{
+          const digest=button.dataset.exportJunction;
+          try{
+            const bundle=await api('/junctions/'+digest);
+            if(bundle.sha256!==digest||!button.isConnected)throw Error();
+            const link=document.createElement('a');
+            link.download='junction-'+digest.slice(0,12)+'.json';
+            link.href=URL.createObjectURL(new Blob([JSON.stringify(bundle)],{type:'application/json'}));
+            link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+            toast('Bundle includes original XML. Check it for private information before sharing.');
+          }catch{toast('Cannot export this revision. Restore the original bundle or import the XML again.')}
+        };
+        if(selected)catalog.querySelector('[data-use-junction="'+selected+'"]')?.focus();
+      }catch{
+        if(id!==serial||!catalog.isConnected)return;
+        catalog.innerHTML='<p>Cannot read local junctions. Check workspace access and the installed SUMO tools. <button>Try again</button></p>';
+        catalog.querySelector('button').onclick=()=>load();
+      }
+    }
+    $('#importJunction').onclick=()=>JunctionImport.open({onSave:load});
+    load();
   }
   function bindStarters(){
+    bindJunctions();
     view.querySelectorAll('[data-new-study]').forEach(b=>b.onclick=()=>{
       const choice=b.dataset.newStudy;
       history.pushState(null,'',choice==='import'?'/#review/import':'/#designer/new-'+choice);

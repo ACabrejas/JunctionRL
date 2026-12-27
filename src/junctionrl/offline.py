@@ -50,6 +50,9 @@ def project_observation(observation, projection, *, scenario=None):
         raise ValueError(f"Unknown observation projection {projection!r}")
     if projection == "recorded":
         return tuple(observation)
+    if scenario == "imported":
+        raise ValueError(f"Projection {projection!r} is not supported for imported SUMO junctions; "
+                         "use projection='recorded'.")
     if scenario in CROSSROADS and len(observation) == 6:
         queues, stages = observation[:4], (observation[4],)
     elif scenario in JUNCTIONS and len(observation) > 5:

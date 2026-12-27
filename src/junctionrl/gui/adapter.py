@@ -598,6 +598,9 @@ def _scores(root, run, validation):
     checkpoint = learner["checkpoint"]
     _require(checkpoint and data["checkpoints"].get(key) == checkpoint,
              f"Stale or unverified {phase}. The latest checkpoint does not match.")
+    if not validation and run["config"]["environment"].get("scenario") == "imported":
+        from ..experiments.storage import validate_measurements
+        validate_measurements(run["config"], phase, data)
     pairs = data["pairs"]
     _require(pairs, f"No saved {phase} measurements")
     expected = run["config"][phase]["traffic_seeds"]
@@ -671,6 +674,10 @@ def _scores(root, run, validation):
 
 def _report(root, run):
     data = _bounded_json(root / "report.json")
+    if run["config"]["environment"].get("scenario") == "imported":
+        from ..experiments.reporting import junction_summary
+        _require(data.get("importedJunction") == junction_summary(run["config"]["environment"]),
+                 "Junction evidence differs from the reviewed scenario. Rebuild this report.")
     if "network" in data:
         from ..experiments.reporting import network_summary
         _require(json.dumps(data["network"], sort_keys=True) ==
@@ -727,15 +734,24 @@ def _load(root: Path, mode, selected=0, seed=None):
         _require(seed is not None or len(seeds) == 1, "Choose a learner from this multi-seed study")
         chosen = seeds[0] if seed is None else seed
         _require(type(chosen) is int and chosen in seeds, "Learner seed does not belong to this study")
-        _require(env["kind"] == "junction" and env["scenario"] in JUNCTIONS and not env.get("stage_indices"),
+        imported = env.get("scenario") == "imported"
+        _require(env["kind"] == "junction" and (imported or env["scenario"] in JUNCTIONS) and not env.get("stage_indices"),
                  "Inspection currently supports catalogued junctions with the full stage set")
         _require(isinstance(document["started_at_utc"], str) and isinstance(algorithm["name"], str),
                  "Invalid run identity")
         run["provenance"] = {k: document.get(k) for k in ("source_revision","runtime","schema_version")}
-        stages = JUNCTIONS[env["scenario"]].stages
+        if imported:
+            from ..import_bundle import validate_bundle
+            review = validate_bundle(env["imported"])["review"]
+            stages = [review["stages"][i] for i in review["stage_indices"]]
+            names = [f"Phase {s['phase']}" for s in stages]
+            movements = [[str(link) for link in s["links"]] for s in stages]
+        else:
+            stages = JUNCTIONS[env["scenario"]].stages
+            names = [s.name for s in stages]
+            movements = [list(s.movements) for s in stages]
         run.update(config=config, learnerCount=len(seeds), started_at=document["started_at_utc"], reward=env["reward"],
-                   input_name=algorithm.get("inputs", "raw"), stage_names=[s.name for s in stages],
-                   movements=[list(s.movements) for s in stages])
+                   input_name=algorithm.get("inputs", "raw"), stage_names=names, movements=movements)
         run["learner"].update(algorithm=algorithm["name"], seed=chosen)
 
     if read("Run manifest", identify):

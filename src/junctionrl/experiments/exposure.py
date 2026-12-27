@@ -432,7 +432,20 @@ def exposure(config):
     if cadence and environment["reward"] in {"queue_pln", "delta_queue_pln"}:
         warnings.append(("environment.reward", "This reward divides the queue measurement by the length of the decision. "
                          "If you change the decision interval, compare traffic outcomes such as queue length instead of raw rewards."))
-    if train["repeated_requested_episodes_per_learner"] or train["repeated_completed_episodes_per_learner"]:
+    fixed_imported = (
+        environment.get("scenario") == "imported"
+        and isinstance(environment.get("imported"), dict)
+        and isinstance(environment["imported"].get("review"), dict)
+        and isinstance(environment["imported"]["review"].get("demand"), dict)
+        and environment["imported"]["review"]["demand"].get("mode") == "fixed"
+    )
+    if fixed_imported:
+        warnings.append((
+            "training.traffic_seeds",
+            "This imported junction uses a fixed .rou.xml route schedule. Every episode and split replays "
+            "the same scheduled traffic even when learner or traffic seeds change.",
+        ))
+    elif train["repeated_requested_episodes_per_learner"] or train["repeated_completed_episodes_per_learner"]:
         available = train["configured_traffic_seeds"]
         used = train["completed_episodes_per_learner"] or episodes
         fix = (f"Reduce Episodes per learner to {available:,} or fewer to avoid repeating a benchmark window."

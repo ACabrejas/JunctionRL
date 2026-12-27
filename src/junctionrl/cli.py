@@ -9,7 +9,7 @@ from pathlib import Path
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
-        if self.prog.startswith("junctionrl study"):
+        if self.prog.startswith(("junctionrl study", "junctionrl junction")):
             print(json.dumps({"schemaVersion": 1, "error": message}))
             raise SystemExit(2)
         super().error(message)
@@ -141,6 +141,8 @@ def main(argv=None):
     )
     commands = parser.add_subparsers(dest="command", required=True)
     study_parser = _study_commands(commands)
+    from . import import_study
+    junction_parser = import_study.commands(commands)
 
     commands.add_parser("algorithms", help="list online methods, supported environments and parameters")
     preset = commands.add_parser("preset", help="list named presets or print an editable training YAML")
@@ -199,14 +201,15 @@ def main(argv=None):
     inspect.add_argument("--run", type=Path, required=True, help="dataset directory, such as runs/lesson/policies/15/experience")
     args, extra = parser.parse_known_args(argv)
     if extra:
-        target = study_parser if args.command == "study" else parser
+        target = {"study": study_parser, "junction": junction_parser}.get(args.command, parser)
         target.error("unrecognized arguments: " + " ".join(extra))
-    if args.command == "study":
+    if args.command in ("study", "junction"):
+        handler = _study if args.command == "study" else import_study.run
         try:
             with redirect_stdout(sys.stderr):
-                result = json.dumps(_study(args), allow_nan=False)
+                result = json.dumps(handler(args), allow_nan=False)
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, LookupError, OverflowError) as exc:
-            study_parser.error(str(exc))
+            (study_parser if args.command == "study" else junction_parser).error(str(exc))
         print(result)
         return
     if args.command == "algorithms":

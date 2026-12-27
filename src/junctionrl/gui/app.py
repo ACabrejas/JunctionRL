@@ -25,7 +25,7 @@ ASSETS.update({"visual.css": "text/css", "designer.css": "text/css"})
 
 
 ASSETS["workbench.html"] = "text/html"
-for module in ("workbench", "network", "compare", "curves", "portable", "jobs", "deploy", "batch", "research", "review", "settings"):
+for module in ("workbench", "junction-map", "junction", "network", "compare", "curves", "portable", "jobs", "deploy", "batch", "research", "review", "settings"):
     ASSETS[module + ".js"] = "text/javascript"
     ASSETS[module + ".css"] = "text/css"
 
@@ -253,9 +253,33 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= MAX_BYTES:
-                return self.reply({"error": "This request exceeds 256 KiB. Reduce the number of variants or use the CLI."}, 413)
+            from .draft_store import MAX_STUDY_BYTES
+            extended = self.path in ("/drafts", "/validate", "/network-preview", "/prepare", "/deploy",
+                                     "/junction/review", "/junction/save", "/junction/controls", "/batch/prepare", "/study/preview",
+                                     "/validation-page", "/submit")
+            if not 0 < size <= (MAX_STUDY_BYTES if extended else MAX_BYTES):
+                return self.reply({"error": "Request too large. Reduce the number of variants or use the CLI."}, 413)
             data = json.loads(self.rfile.read(size))
+            if size > MAX_BYTES and not self.path.startswith("/junction/"):
+                configs = data.get("configs", []) if isinstance(data, dict) else []
+                if not isinstance(configs, list):
+                    raise ValueError("Check the configuration list.")
+                candidates = [*configs, data.get("config"), data.get("draft", {}).get("config")]
+                candidates.extend(row.get("config") for row in data.get("definition", {}).get("variants", []))
+                if not any(isinstance(c, dict) and c.get("environment", {}).get("scenario") == "imported"
+                           for c in candidates):
+                    return self.reply({"error": "This request exceeds 256 KiB. Reduce variants or seeds."}, 413)
+            if self.path == "/junction/controls":
+                from ..import_bundle import validate_bundle
+                from ..import_compat import import_compatibility
+                return self.reply(import_compatibility(validate_bundle(data["bundle"])))
+            if self.path in ("/junction/review", "/junction/save"):
+                from .junction import review_or_save
+                try:
+                    return self.reply(review_or_save(self.server.jobs_root.parent, data,
+                                                     self.path == "/junction/save"))
+                except ImportError:
+                    return self.reply({"error": "Install the SUMO tools for junction import and reopen Workbench."}, 400)
             if self.path.startswith("/cloud/"):
                 from . import cloud_session
                 session = self.headers.get_all("X-JunctionRL-Settings-Session", [])
@@ -401,6 +425,14 @@ class Handler(BaseHTTPRequestHandler):
                 name = "workbench.html" if path in ("/", "/index.html") else path[1:]
                 mime = ASSETS[name]
                 payload = (BASE / name).read_bytes()
+            elif path == "/junctions" or re.fullmatch(r"/junctions/[a-f0-9]{64}(/config)?", path):
+                from .junction import read_catalog
+                parts = path.split("/")
+                try:
+                    return self.reply(read_catalog(self.server.jobs_root.parent,
+                                                   parts[2] if len(parts) > 2 else None, len(parts) == 4))
+                except (ValueError, ImportError) as exc:
+                    return self.reply({"error": str(exc)[:400]}, 400)
             elif path == "/jobs":
                 from .runner import jobs
                 return self.reply(jobs(self.server.jobs_root))

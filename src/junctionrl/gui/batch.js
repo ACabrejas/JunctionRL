@@ -716,6 +716,9 @@ window.Batch = (() => {
           <dl class="batchFull">${field('Review SHA-256',digest)}${field('Attempt / Batch job ID',r.attempt)}</dl>
           <p class="batchNotice"><strong>${esc(r.project)} · ${esc(r.region)}</strong> · ${esc(spec.computeResource.cpuMilli/1000)} CPU · ${esc(spec.computeResource.memoryMib)} MiB · ${esc(spec.maxRunDuration)}
             ${submit?' · Gross estimate '+esc(budget.currency)+' '+esc(budget.estimated)+' before credits · Remaining allowance '+esc(budget.currency)+' '+esc(budget.remaining):''}</p>
+          ${submit&&r.import_sha256?`<label class="batchConsent"><input type="checkbox" id="batchTransfer" autocomplete="off">
+            I authorise uploading the imported network, routes, mappings and settings to ${esc(r.project)} in ${esc(r.region)} for this attempt.
+            Original XML may contain private data. Junction SHA-256 <code>${esc(r.import_sha256)}</code></label>`:''}
           <label>Enter the exact attempt ID to ${submit ? 'submit' : 'cancel'}
             <input id="batchMatch" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
           <label class="batchConsent"><input type="checkbox" id="batchCost" autocomplete="off">
@@ -725,10 +728,12 @@ window.Batch = (() => {
         const match = q('#batchMatch'), cost = q('#batchCost');
         section.querySelector('h3').tabIndex = -1;
         section.querySelector('h3').focus();
-        const ready = () => match.value === r.attempt && cost.checked;
+        const transfer=q('#batchTransfer');
+        const ready = () => match.value === r.attempt && cost.checked && (!transfer||transfer.checked);
         button('Back','Back to review', back, false);
         const confirm = button('Confirm',submit ? 'Confirm and submit' : 'Confirm cancellation', () => {
-          if (ready()) execute(action, submit ? {approved_sha256:budget.approval} : {});
+          if (ready()) execute(action, submit ? {approved_sha256:budget.approval,
+            ...(transfer?{transfer_sha256:r.import_sha256}:{})} : {});
         });
         confirm.disabled = true;
         const reason = document.createElement('small');
@@ -736,10 +741,12 @@ window.Batch = (() => {
         reason.setAttribute('role','status');
         section.append(reason);
         match.setAttribute('aria-describedby',reason.id);
+        if(transfer)transfer.onchange=()=>match.oninput();
         match.oninput = cost.onchange = () => {
           confirm.disabled = !ready();
           reason.textContent = match.value !== r.attempt ?
             (match.value ? 'The ID must match exactly, including the jr- prefix.' : 'Enter the attempt ID shown above.') :
+            transfer&&!transfer.checked ? 'Check the transfer permission after reviewing the original files.' :
             cost.checked ? 'ID matched and approval recorded for this form.' : 'ID matched. Check the consent box to continue.';
         };
         match.oninput();

@@ -40,7 +40,39 @@ On **Home**, choose **Start with demo**. This opens an editable example without 
 
 ![Home with starting points, recent studies and execution status](gui/home.png)
 
-**First study walkthrough** gives you the steps before you start. Both Home and Studies offer the demo, a research preset, the Tempe public benchmark and definition import. On a return visit, **Studies** lists your drafts first. **New study…** jumps to the starting points. **Designer**, **Compare** and **Inspector** also have shortcuts in the sidebar. On smaller screens, open the menu at the top left.
+**First study walkthrough** gives you the steps before you start. Both Home and Studies offer the demo, a research preset, the Tempe public benchmark, **Import SUMO junction**, and definition import. On a return visit, **Studies** lists your drafts first. **New study…** jumps to the starting points. **Designer**, **Compare** and **Inspector** also have shortcuts in the sidebar. On smaller screens, open the menu at the top left.
+
+### Import a single signalised SUMO junction
+
+On **Home** or **Studies**, choose **Import SUMO junction**. To try the wizard, open the source archive's `examples/junctions/` folder. The examples below use synthetic networks.
+
+1. **Choose files** or drop `three.net.xml` and `three.rou.xml` together. The combined XML limit is 2 MiB. Select **Review**.
+2. Select **Stage 2**. The arrows show the two movements with green signals, links 2 and 3. The controller requests action 1 for this stage. SUMO calls it phase 3 because its programme also counts clearance phases. **All lane connections** lists the movements. The map follows the lane centre lines near the junction and sketches the turns.
+3. Check **Controllable stages** and **Green timing**. Keep at least two stages and cover every movement. Set the fixed reference threshold between the minimum and maximum green. Amber and all-red durations come from the file. Confirm the selected stages and movements before saving.
+
+![Stage 2 serves links 2 and 3 on the three-arm network with eight scheduled vehicles](gui/junction-review.png)
+
+See [Stage 3 on a narrow screen](gui/junction-mobile.png) and [at 200% zoom](gui/junction-zoom200.png). These views show links 4 and 5.
+
+**Choose how traffic varies.** A route file repeats the same scheduled departures in training, validation and evaluation. Automatic seeds cannot turn these into independent traffic samples. Only departures before the episode ends can enter.
+
+For a second example, load `skewed-four.net.xml` alone. Under **Generated traffic**, give each approach an expected hourly rate from 0 to 3,600. At least one rate must be positive. Enter fractions totalling 1 for each approach. A single exit gets 1. For two exits, 0.6 and 0.4 give a 60/40 split. Choose automatic or explicit seeds in **Study**.
+
+![Four approaches with one exit each and an edited fixed reference threshold of 18 seconds](gui/junction-generated.png)
+
+The 18 s threshold in this example is checked at decision boundaries. Actual green duration can differ.
+
+**Save and reuse.** Enter a name and choose **Save**. A new scenario requires a local SUMO check covering 30 simulated seconds. Saving an identical copy reuses its check. **Use in Designer** opens a short demo with 108 s episodes and a decision every 9 s. Review your research settings before launching. **Export bundle** writes a portable JSON file. To reopen it, select that file alone in the wizard.
+
+![A saved junction with Use in Designer and Export bundle controls](gui/junction-saved.png)
+
+This illustration uses a simulated check result. Review and save keep the files local. Inspect the original XML for private data before sharing a bundle. A Batch submission needs [separate permission to transfer the files](cloud-budget.md).
+
+**Fix a rejected route.** Here the exit `missing-exit` does not exist. Compare the route with **All lane connections**, correct the file and choose **Choose replacement files**. To generate new traffic instead, choose **Remove routes**. See the [compatibility guide and NetEdit remedies](junctions.md#import-a-single-signalised-sumo-junction).
+
+![The route error identifies the incoming edge and missing exit, with both filenames retained](gui/junction-error.png)
+
+### Set the episode length and traffic
 
 An **episode** is one simulated traffic period. At the protected crossing, keep arterial demand, 108 seconds per episode and a request every nine seconds. The controller can ask for a stage 12 times. Minimum green and clearance rules decide when the signal can change.
 

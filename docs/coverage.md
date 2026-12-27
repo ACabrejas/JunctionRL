@@ -42,6 +42,7 @@ Module names below are relative to `junctionrl`. For example, `junction_env` cor
 | [Choose a simulator](interfaces.md) and [launch SUMO](first-run.md) | `simulators`, `simulators.sumo`, `sumo`, `sumo_tools` | `test_simulator_api.py`, `test_sumo.py` check capabilities and simulator control |
 | [Run a two-stage layout](layouts.md) | `scenarios`, `experiment`, `gymnasium_env` | `test_scenarios.py`, `test_experiment.py`, `test_gymnasium_env.py` check movement definitions, results and episode termination |
 | [Build a staged junction](junctions.md) | `junctions`, `junction_builder`, `junction_env` | `test_junctions.py`, `test_junction_env.py` check network generation and the stage-request interface |
+| [Import a SUMO junction](junctions.md) | `import_bundle`, `import_catalog`, `import_study`, `import_xml`, `import_network`, `import_routes`, `import_sumo`, `import_compat`, `gui.junction` | `test_import_network066.py` and `test_import_routes066.py` check legal movements and traffic. `test_import_runtime066.py` checks stage order. `test_import_compat066.py` checks measurement and controller compatibility. `test_import_reporting.py` checks the evidence shown after transfer. `test_import_catalog.py`, `test_import_bundle.py` and `test_import_study.py` cover source preservation and identity. `gui-junction.cjs` follows the Workbench workflow. |
 | [Run a corridor](sumo-corridor.md) | `corridor_network`, `corridor`, `corridor_env`, `corridor_run`, `corridor_plots` | `test_corridor_env.py`, `test_corridor_run.py`, `test_corridor_sim.py` check joint actions and network measurements |
 | [Run the Tempe benchmark](benchmark-tempe.md) | `tempe_i744`, `reference_control`, `detector_fault`, `experiments.comparison_figure` | `test_tempe_i744.py` checks pinned geometry and route windows |
 | [Use an existing Vissim network](vissim.md) | `simulators.vissim`, `simulators.vissim.environment`, `simulators.vissim.session`, `simulators.vissim.network`, `simulators.vissim.signals` | `test_vissim.py` checks COM interactions against doubles. Live control requires Windows, a compatible licensed installation and site checks |
@@ -95,6 +96,7 @@ Use `--help` on a command or subcommand for the installed arguments.
 | `preset` | List starting configurations or export a named preset as editable YAML |
 | `storage` | Inspect a run directory or preview and confirm cleanup of selected logs |
 | `study` | Discover installed capabilities, preview a request, operate one approved study and inspect results as JSON |
+| `junction` | Review SUMO sources, check and save a local revision, list or transfer bundles and prepare an editable study configuration |
 | `check-config` | Read training YAML and print the normalized settings and package version. Add `--preview` for training and evaluation exposure |
 | `train`, `resume` | Start from YAML or continue a run directory from its committed checkpoints |
 | `validate-checkpoints` | Score the scheduled models on reserved validation traffic and resume verified pairs |

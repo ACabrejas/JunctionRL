@@ -2,7 +2,7 @@
 // The server validates and pins a plan. Views never derive execution instructions from proposal text.
 window.ResearchReview = (() => {
   const heading = metric => metric === 'response' ? 'Signal response · training' : 'Vehicle time loss · held-out';
-  const json = value => esc(JSON.stringify(value, null, 2));
+  const json = value => esc(Planner.reviewJSON(value));
   const raw = (label, value) => `<details><summary>${esc(label)}</summary><pre tabindex="0">${json(value)}</pre></details>`;
   const line = (label, value) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
   const chip = (key, value) => `<div><small>${esc(key)}</small><b>${esc(value)}</b></div>`;
@@ -86,6 +86,7 @@ window.ResearchReview = (() => {
     return `<article class="box">
       <div class="rr-row"><h2>${esc(intervals)} · ${esc(base.algorithm.name.toUpperCase())}</h2><span class="tag">Validated plan</span></div>
       <p>Draft ${esc(plan.draftId)} · Revision ${esc(request.base.revision)} · ${esc(base.environment.scenario.replaceAll('_',' '))} · ${esc(heading(plan.metric))}</p>
+      ${Planner.importedSummary(base.environment)}
       <p>${plan.alternative == null ? 'Use the saved study without changes.' :
         'Only add a ' + esc(plan.alternative) + ' s decision interval. Keep every other setting fixed.'}</p>
       <div class="rr-stats">${chip('Variants',w.variants)}${chip('Learner runs',w.learners)}
@@ -101,7 +102,7 @@ window.ResearchReview = (() => {
   function disclosure(request) {
     return `<article class="box"><h2>Offline comparison helper</h2>
       <p>Fixed rules use your saved study, interval, measurement and cited observations. Your question records the purpose. No AI model reads it here.</p>
-      ${raw('Inspect the exact request', request)}
+      ${raw(request.base?.config?.environment?.imported?'Inspect the request without source XML':'Inspect the exact request', request)}
       <p>After a run, the helper summarises verified measurements and coverage with citations. You decide what to investigate next.</p>
       </article>`;
   }

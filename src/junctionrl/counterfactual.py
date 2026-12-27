@@ -72,6 +72,8 @@ def distinct_requests(source: Episode, decision_index: int) -> tuple[int, ...]:
     from .stages import StageClock, stage_mask
 
     _validate_source(source)
+    if source.config.scenario == "imported" or source.config.scenario not in JUNCTIONS:
+        raise ValueError("Counterfactual branching is not supported for imported SUMO junctions.")
     time_s = _fork_time(source, decision_index)
     clock = StageClock(len(JUNCTIONS[source.config.scenario].stages), _TIMING)
     clock.stage, clock.target_stage, clock.green_age_s, clock.clearance_left_s = source.seconds[time_s].clock

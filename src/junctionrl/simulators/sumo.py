@@ -11,7 +11,7 @@ from ..tempe_i744 import SCENARIO as TEMPE_I744
 
 def make_env(scenario: str, **settings) -> SingleCrossEnv | JunctionEnv | CorridorEnv:
     """Pass settings directly to the matching environment. See its action space."""
-    if scenario in JUNCTIONS or scenario == TEMPE_I744:
+    if scenario in JUNCTIONS or scenario in (TEMPE_I744, "imported"):
         return JunctionEnv(scenario=scenario, **settings)
     if scenario in CORRIDORS:
         return CorridorEnv(scenario=scenario, **settings)

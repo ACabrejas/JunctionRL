@@ -196,6 +196,8 @@ def checkpoint_architecture(config):
                     policy_kwargs=deepcopy(params.get("policy_kwargs")))
     # Equal tensor shapes do not guarantee the same observation or action order.
     env = config.get("environment", {})
+    if "imported" in env:
+        identity["import_sha256"] = env["imported"]["sha256"]
     for key in ("kind", "scenario", "observation_profile", "stage_indices"):
         if key in env:
             identity[key] = deepcopy(env[key])

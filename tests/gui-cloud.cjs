@@ -497,6 +497,38 @@ test('Cloud journey: account, project, session and estimate changes invalidate o
   await assertNoExecution();
 });
 
+test('Junction journey: Batch requires separate transfer consent on each confirmation',
+  {timeout:30000},async t=>{
+  const f=await fixture(t);
+  const {page,url,state,count,last,reservations,assertNoExecution}=f;
+  seedReview(f);
+  // Inject only the reviewed import digest at the provider response boundary.
+  // The bundle and provider are never uploaded by this fixture.
+  const hash=digest('reviewed junction inputs');
+  state.receipt.review.import_sha256=hash;
+  state.receipt.review_sha256=digest(JSON.stringify(state.receipt.review));
+  await history(page,url);
+  const transfer=batch(page,'Transfer'), confirm=batch(page,'Confirm');
+  for(const leave of [true,false]){
+    await click(page,'Submit');
+    await expect(transfer).not.toBeChecked();
+    await expect(batch(page,'Dialog')).toContainText(target.project);
+    await batch(page,'Match').fill(attemptId);
+    await batch(page,'Cost').check();
+    await expect(confirm).toBeDisabled();
+    assert.equal(count('submit'),0);
+    await transfer.check();
+    await expect(confirm).toBeEnabled();
+    if(leave)await click(page,'Back');
+  }
+  await click(page,'Confirm');
+  await expect(batch(page,'Dialog')).toContainText(/unknown|lost/i);
+  await expect.poll(()=>count('submit')).toBe(1);
+  assert.equal(last('submit').transfer_sha256,hash);
+  assert.deepEqual(reservations,[{attemptId,amount}]);
+  await assertNoExecution();
+});
+
 test('Cloud journey: spending off still permits exact cancellation, retry requires a fresh review',
   {timeout:45000},async t=>{
   const f=await fixture(t);

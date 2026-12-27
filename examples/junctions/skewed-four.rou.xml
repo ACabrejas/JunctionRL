@@ -1,0 +1,12 @@
+<routes>
+    <route id="across.fern" edges="z-fern.in mica.out-1 mica.out-tail"/>
+    <route id="across.mica" edges="a-mica.in fern.out-1"/>
+    <route id="across.silt" edges="q-silt.in ochre.out-1"/>
+    <route id="across.ochre" edges="c-ochre.in silt.out-1"/>
+    <vehicle id="trip.fern.01" route="across.fern" depart="0"/>
+    <vehicle id="trip.mica.01" route="across.mica" depart="2"/>
+    <vehicle id="trip.silt.01" route="across.silt" depart="4"/>
+    <vehicle id="trip.ochre.01" route="across.ochre" depart="6"/>
+    <vehicle id="trip.silt.02" route="across.silt" depart="9"/>
+    <vehicle id="trip.fern.02" route="across.fern" depart="13"/>
+</routes>

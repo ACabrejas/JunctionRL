@@ -2,6 +2,7 @@
 
 from collections import Counter
 from contextlib import ExitStack
+from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,16 +34,33 @@ class JunctionEnv(gym.Env):
                  demand: DemandProfile = PROFILES["balanced"], reward_fn=queue_sum,
                  timing=None, stage_indices=None,
                  composition='cars', pedestrians: int = 0, decision_s: int = 3, fixed_green_s=None,
-                 evaluation_reference=None, detector_dropout=None):
+                 evaluation_reference=None, detector_dropout=None, imported=None):
         if type(decision_s) is not int or decision_s < 1:
             raise ValueError("decision_s must be a positive integer")
         self.decision_s = decision_s
         self.on_trips = None
         if type(duration) is not int or duration < 1:
             raise ValueError("duration must be a positive integer")
-        if not isinstance(demand, DemandProfile):
-            raise ValueError("Use a DemandProfile from junctionrl.demand")
+        if (scenario == "imported") != (imported is not None):
+            raise ValueError("Use scenario='imported' with one reviewed SUMO junction bundle.")
+        self.imported = deepcopy(imported)
         self._benchmark = None
+        if self.imported is not None:
+            from .import_sumo import network_from_bundle
+
+            if (demand is not PROFILES["balanced"] or composition != "cars" or pedestrians
+                    or any(option is not None for option in (timing, stage_indices, fixed_green_s,
+                                                              evaluation_reference, detector_dropout))):
+                raise ValueError("Imported junctions use the reviewed demand, stages and timing, "
+                                 "with only fixed and queue references. Remove separate overrides.")
+            net = network_from_bundle(self.imported)
+            review = self.imported["review"]
+            timing = StageTiming(**review["timing"])
+            stage_indices = review["stage_indices"]
+            fixed_green_s = review["fixed_green_s"]
+            demand = review["demand"]
+        elif not isinstance(demand, DemandProfile):
+            raise ValueError("Use a DemandProfile from junctionrl.demand")
         if scenario == TEMPE_SCENARIO:
             from . import tempe_i744
 
@@ -73,8 +91,10 @@ class JunctionEnv(gym.Env):
         self._evaluation_reference = evaluation_reference
         self._detector_dropout = detector_dropout
         self._dropout = None
-        self.network = net = (self._benchmark.build_network() if self._benchmark
-                              else build_junction(scenario, bool(self.pedestrians)))
+        if self.imported is None:
+            net = (self._benchmark.build_network() if self._benchmark
+                   else build_junction(scenario, bool(self.pedestrians)))
+        self.network = net
         selected = tuple(range(len(net.greens))) if stage_indices is None else tuple(stage_indices)
         if (len(selected) < 2 or any(type(i) is not int or not 0 <= i < len(net.greens)
                                     for i in selected) or len(set(selected)) != len(selected)):
@@ -87,12 +107,19 @@ class JunctionEnv(gym.Env):
             raise ValueError("Selected stages must serve every controlled movement.")
         self.stage_names = tuple(net.stage_names[i] for i in selected)
         self._served = tuple(net.served_lanes[i] for i in selected)
-        stock_cycle = self._benchmark.CYCLE if self._benchmark else JUNCTIONS[scenario].cycle
-        self._cycle = stock_cycle if stage_indices is None else tuple(range(len(selected)))
+        if stage_indices is None:
+            self._cycle = self._benchmark.CYCLE if self._benchmark else JUNCTIONS[scenario].cycle
+        else:
+            self._cycle = tuple(range(len(selected)))
         self.action_space = gym.spaces.Discrete(len(selected))
         limit = len(selected) - 1
-        approach_count = self._benchmark.APPROACH_COUNT if self._benchmark else len(JUNCTIONS[scenario].approaches)
-        high = [duration * approach_count] * len(net.lanes)
+        if self.imported is not None:
+            # Fixed inputs may schedule many departures at the same instant.
+            bound = demand["vehicles"] if demand["mode"] == "fixed" else duration * len(review["approaches"])
+        else:
+            approach_count = self._benchmark.APPROACH_COUNT if self._benchmark else len(JUNCTIONS[scenario].approaches)
+            bound = duration * approach_count
+        high = [bound] * len(net.lanes)
         high.extend([limit, duration, timing.amber_s + timing.all_red_s, limit, 1])
         self.observation_space = gym.spaces.Box(0, np.asarray(high, dtype=np.float32))
         self._resources = ExitStack()
@@ -141,7 +168,13 @@ class JunctionEnv(gym.Env):
             self._routes = routes
             self._tripinfo = directory / "trips.xml"
             net.write_bytes(self.network.xml)
-            if self._benchmark:
+            if self.imported is not None:
+                from . import import_sumo
+
+                self._scheduled = import_sumo.write_routes(routes, self.imported, traffic_seed, self.duration)
+                self._routes_sha256 = sha256(routes.read_bytes()).hexdigest()
+                self._import_provenance = import_sumo.route_provenance(self.imported, traffic_seed, self.duration)
+            elif self._benchmark:
                 self._scheduled = self._benchmark.write_routes(routes, traffic_seed, self.duration)
                 self._routes_sha256 = sha256(routes.read_bytes()).hexdigest()
                 self._benchmark_provenance = self._benchmark.route_provenance(traffic_seed, self.duration)
@@ -153,11 +186,15 @@ class JunctionEnv(gym.Env):
                 "--no-step-log", "true", "--seed", str(traffic_seed), "--time-to-teleport", "-1",
                 "--tripinfo-output", str(self._tripinfo), "--tripinfo-output.write-unfinished", "true",
                 "--tripinfo-output.write-undeparted", "true",
+                *(("--xml-validation", "never", "--xml-validation.net", "never",
+                   "--xml-validation.routes", "never") if self.imported is not None else ()),
                 *self._sumo_options,
                 *(PEDESTRIAN_OPTIONS if self._pedestrian_service else ()),
             ])
             stack.callback(self._disconnect)
             self._conn = conn
+            if self.imported is not None:
+                self._check_imported_signal(conn)
             for lane in self.network.lanes:
                 conn.lane.subscribe(lane, (self._halt,))
             if self._evaluation_reference:
@@ -166,6 +203,21 @@ class JunctionEnv(gym.Env):
             self._set_vehicle_state(self.greens[self.clock.stage], initial=True)
             self._resources = stack.pop_all()
         return self._observe(), {"sumo_seed": traffic_seed, "sim_time_s": 0}
+
+    def _check_imported_signal(self, conn):
+        """Verify the loaded programme and link order before TraCI switches to online control."""
+        tls = self.network.tls
+        review = self.imported["review"]
+        if conn.trafficlight.getProgram(tls) != review["program"]:
+            raise ValueError(f"SUMO loaded a different programme for {tls}. Review the network again.")
+        groups = conn.trafficlight.getControlledLinks(tls)
+        if len(groups) != len(review["links"]):
+            raise ValueError(f"SUMO link count differs for {tls}. Review the network again.")
+        for link in review["links"]:
+            index = link["index"]
+            group = groups[index]
+            if len(group) != 1 or tuple(group[0][:2]) != (link["from_lane"], link["to_lane"]):
+                raise ValueError(f"SUMO link {index} differs for {tls}. Review the controlled lanes again.")
 
     def _bind_reference(self, conn):
         name, settings = self._evaluation_reference
@@ -396,6 +448,8 @@ class JunctionEnv(gym.Env):
             metrics["pedestrians"] = self._pedestrian_service.metrics(self._tripinfo)
         if self._benchmark:
             metrics["benchmark"] = self._benchmark_provenance
+        if self.imported is not None:
+            metrics["imported"] = self._import_provenance
         if self._dropout:
             metrics["detector_dropout"] = self._dropout.evidence()
         if self._evaluation_reference:

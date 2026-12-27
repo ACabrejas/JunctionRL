@@ -143,6 +143,8 @@ def _compatibility(data, n_actions):
         raise ValueError("Select datasets with one scenario, timing, action and reward definition")
     spec = specs[0]
     scenario = spec["scenario"]
+    if scenario == "imported" or any("imported" in d.metadata for d in data.datasets):
+        raise ValueError("Offline batch learning is not supported for imported SUMO junction datasets.")
     expected = None
     if spec["stage_indices"] is not None:
         expected = len(spec["stage_indices"])

@@ -112,18 +112,34 @@ def resolve_spaces(environment: dict, inputs):
         return 6, 6, dict(type="discrete", dims=[2], total_outputs=2), None
 
     if kind == "junction":
-        if scenario != TEMPE_I744 and scenario not in JUNCTIONS:
-            return None, None, None, f"Unknown junction scenario {scenario!r}."
-        num_lanes, default_stages = _junction_lanes(scenario)
-        if "stage_indices" in environment:
-            stage_indices = environment["stage_indices"]
-            if (scenario == TEMPE_I744 or not isinstance(stage_indices, list) or len(stage_indices) < 2
-                    or any(type(idx) is not int or not 0 <= idx < default_stages for idx in stage_indices)
-                    or len(set(stage_indices)) != len(stage_indices)):
-                return None, None, None, "Cannot resolve junction stage selection for network preview."
-            num_stages = len(stage_indices)
+        if scenario == "imported":
+            if "stage_indices" in environment:
+                return None, None, None, "Imported junctions use the stage selection saved in the reviewed bundle."
+            bundle = environment.get("imported")
+            review = bundle.get("review") if isinstance(bundle, dict) else None
+            lanes = review.get("lanes") if isinstance(review, dict) else None
+            stages = review.get("stages") if isinstance(review, dict) else None
+            selected = review.get("stage_indices") if isinstance(review, dict) else None
+            if (not isinstance(lanes, list) or not lanes or any(not isinstance(lane, str) or not lane for lane in lanes)
+                    or not isinstance(stages, list) or len(stages) < 2
+                    or not isinstance(selected, list) or len(selected) < 2
+                    or any(type(idx) is not int or not 0 <= idx < len(stages) for idx in selected)
+                    or len(set(selected)) != len(selected)):
+                return None, None, None, "Cannot resolve imported junction lanes and stages for network preview."
+            num_lanes, num_stages = len(lanes), len(selected)
         else:
-            num_stages = default_stages
+            if scenario != TEMPE_I744 and scenario not in JUNCTIONS:
+                return None, None, None, f"Unknown junction scenario {scenario!r}."
+            num_lanes, default_stages = _junction_lanes(scenario)
+            if "stage_indices" in environment:
+                stage_indices = environment["stage_indices"]
+                if (scenario == TEMPE_I744 or not isinstance(stage_indices, list) or len(stage_indices) < 2
+                        or any(type(idx) is not int or not 0 <= idx < default_stages for idx in stage_indices)
+                        or len(set(stage_indices)) != len(stage_indices)):
+                    return None, None, None, "Cannot resolve junction stage selection for network preview."
+                num_stages = len(stage_indices)
+            else:
+                num_stages = default_stages
         action_space = dict(type="discrete", dims=[num_stages], total_outputs=num_stages)
         if "observation_profile" in environment:
             if inputs != "raw":

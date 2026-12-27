@@ -168,6 +168,18 @@ No. Valid imported custom or legacy `policy_kwargs` structures that fall outside
 #### Why is a **Study → Network architecture** comparison not labelled matched, why did validation reject a huge layer width, or why did checkpoint resume fail after changing layers?
 Matched architecture comparisons (`matchedArchitectures`) require every normalised setting outside `net_arch` to be identical, distinct effective shapes, and verified pairs in Results; any other difference (such as activation, reward, inputs, or seed schedule) withholds the matched label. If validation rejects an extreme network size for exceeding representable integer (`2^53 - 1`) or FP32 tensor byte bounds, reduce hidden layer widths, `lstm_hidden_size` / `n_lstm_layers`, or `atoms` / `n_quantiles` until dimensions and tensor sizes fit (your original configuration remains available for inspection and export without silent clipping). Resuming a saved checkpoint with a different network architecture (or incompatible stage order, scenario, observation profile, or categorical support) is rejected before training continues—start a fresh run directory for the new shape, and note that changing network settings also invalidates any prior review approval.
 
+#### Why was my imported SUMO `.net.xml` or `.rou.xml` file rejected?
+
+Check the phase, link or route named in the message. In NetEdit, isolate a single signalised junction with one static protected programme. Give each green a matching amber phase and an all-red phase. For a missing turn, compare the route's first two edges with **All lane connections**. Later edges must follow unambiguous exits. Replace the corrected files and select **Review**. See [NetEdit remedies](junctions.md#netedit-remedies-for-rejected-imports) for timing, demand and size limits.
+
+#### Why does traffic repeat when I change the seeds?
+
+A supplied `.rou.xml` fixes the scheduled departures across training, validation and evaluation. Automatic seed management still works, but a new seed cannot change that schedule. For new traffic draws, choose **Remove routes**, enter approach volumes and turn fractions, then review and save the generated scenario.
+
+#### Why does Batch ask to transfer my junction again?
+
+Each submission or retry needs your permission to send that exact bundle. Inspect the name and original XML, including comments, for private details. If a local path blocks transfer, remove it from a shareable copy and save a new revision. Review the new study and [approve transfer](cloud-budget.md) only when ready.
+
 ## Report a problem cleanly
 
 When opening an issue or asking another engineer to reproduce a failure, include a minimal configuration, installed package versions, operating system, Python version, `RL_TSC_BACKEND` value, expected outcome and the very first failing step. Attach the traffic seed and learner seed whenever the behaviour depends on a simulation or rollout. Remove access tokens, machine-specific account paths and private traffic data before sharing any file, following [contributing](../CONTRIBUTING.md). For sizing or platform boundaries behind a failure, revisit [resource planning](performance.md) or [cloud options](cloud.md).

@@ -18,6 +18,16 @@ def discover():
     from .study_catalog import discover as catalog
 
     result = catalog()
+    from .import_bundle import MAX_BUNDLE_BYTES, MAX_SOURCE_BYTES
+
+    result["junctionImport"] = {
+        "command": "junction", "operations": ["review", "save", "list", "config", "export", "import"],
+        "scenario": "imported", "configField": "environment.imported", "version": 1,
+        "maxSourceBytes": MAX_SOURCE_BYTES, "maxBundleBytes": MAX_BUNDLE_BYTES,
+        "description": "Review one protected vehicle-only static programme. Save checks it locally in SUMO. "
+                       "Use junction config to obtain the full config. Fixed schedules repeat across splits. "
+                       "Export is local. Remote transfer requires separate explicit consent.",
+    }
     from .experiments.architecture import architecture_capabilities
 
     result["networkCapabilities"] = architecture_capabilities()
@@ -214,6 +224,10 @@ def _preview_plan(workspace, request):
         method = catalog["algorithms"][config["algorithm"]["name"]]
         rollouts.append(dict(variant=i, **_rollout(config, method)))
         env = config["environment"]
+        if env["scenario"] == "imported" and env["imported"]["review"]["demand"]["mode"] == "fixed":
+            warnings.append(dict(variant=i, path="environment.imported",
+                                 message="The same vehicle departures repeat in training, validation and "
+                                         "evaluation. Seed IDs do not provide independent demand."))
         if (env["kind"] == "corridor" or env.get("pedestrians")) and not catalog["targets"]["local"]["netconvertAvailable"]:
             reasons.append("Install SUMO netconvert for corridors and pedestrian networks.")
         reasons.extend(method["reasons"])

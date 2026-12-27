@@ -2,7 +2,7 @@
 
 Open `report.html` inside a completed experiment directory and find **Optimisation diagnostics** alongside the episode curves and the [paired traffic results](reports.md). A falling value or temporal-difference loss can reflect a closer fit to the targets used in those updates. Policy and entropy losses describe different parts of the learning objective. Check queue length, completed arrivals and vehicle time loss on the same held-out traffic draws before concluding that the controller drives the junction better.
 
-The runner records learner updates, live progress (`meanQueueVehicles` and `episodeReturn` from the latest complete episode) and durable checkpoints separately. The examples below use the JunctionRL 0.6.5 fields in `experiments/diagnostics.py`, `experiments/progress.py` and `experiments/runner.py`.
+The runner records learner updates, live progress (`meanQueueVehicles` and `episodeReturn` from the latest complete episode) and durable checkpoints separately. The examples below use the JunctionRL 0.6.6 fields in `experiments/diagnostics.py`, `experiments/progress.py` and `experiments/runner.py`.
 
 ## Follow the committed rows in `diagnostics.jsonl`
 

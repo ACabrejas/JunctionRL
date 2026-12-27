@@ -1,0 +1,16 @@
+<routes>
+  <route id="b.plus-c" edges="birch+in ceramic-out"/>
+  <route id="b.plus-q" edges="birch+in quartz.out"/>
+  <route id="c-b" edges="ceramic-in birch+out"/>
+  <route id="c-q" edges="ceramic-in quartz.out"/>
+  <route id="q-b" edges="quartz.in birch+out"/>
+  <route id="q-c" edges="quartz.in ceramic-out"/>
+  <vehicle id="spec+00" depart="0" route="q-b"/>
+  <vehicle id="spec+01" depart="3" route="b.plus-c"/>
+  <vehicle id="spec+02" depart="8" route="c-q"/>
+  <vehicle id="spec+03" depart="14" route="q-c"/>
+  <vehicle id="spec+04" depart="21" route="c-b"/>
+  <vehicle id="spec+05" depart="29" route="b.plus-q"/>
+  <vehicle id="spec+06" depart="32" route="c-b"/>
+  <vehicle id="spec+07" depart="39" route="q-b"/>
+</routes>

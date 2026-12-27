@@ -12,6 +12,10 @@ function renderInspector(container, run, runIndex) {
     return;
   }
   const workbench = !!window.Workbench;
+  const imported=run.config?.environment?.imported?.review;
+  const stageCodes=imported?imported.stage_indices.map(i=>imported.stages[i].state):run.stages;
+  const laneName=i=>imported?esc(imported.lanes[i]??'Unknown lane'):String(i+1);
+  const actionName=action=>imported?'Action '+fmt(action):'Stage '+fmt(action);
   const episodes = [...new Set(rows.map(d => d.episode))].sort((a,b)=>a-b);
   let episode = episodes.includes(run.selectedEpisode) ? run.selectedEpisode : episodes[0];
   if(workbench){
@@ -23,14 +27,14 @@ function renderInspector(container, run, runIndex) {
   const sum = a => a.reduce((s,n) => s+n, 0);
   const blocked = d => d.constraints?.[0]?.feasible_stages?.includes(d.action) === false;
   const t = run.timing || {};
-  const stage = n => n >= 0 ? 'Stage '+fmt(n) : 'Green';
+  const stage = n => n >= 0 ? actionName(n) : 'Green';
   function phases(d) {
     let start = d.time_s;
     return d.executed.map(([seconds, states]) => {
       const code = states[0];
       const mixed = workbench&&/[Gg]/.test(code)&&/[yY]/.test(code);
       const kind = mixed?'other':/[Gg]/.test(code) ? 'green' : /[yY]/.test(code) ? 'amber' : /^r+$/i.test(code) ? 'red' : 'other';
-      const id = run.stages?.indexOf(code) ?? -1;
+      const id = stageCodes?.indexOf(code) ?? -1;
       const label = {green:stage(id), amber:'Amber', red:'All red', other:'Signal'}[kind];
       const p = {start, seconds, code, kind, id, label};
       start += seconds;
@@ -40,6 +44,7 @@ function renderInspector(container, run, runIndex) {
 
   // Movement schematic. Endpoints use cardinal approaches and right-hand traffic.
   function diagram(id, kind, side) {
+    if(imported)return window.JunctionMap?.signal(imported,id,kind,side)??'<small>Imported geometry unavailable</small>';
     if(workbench)return recordedDiagram(run,id,kind,side);
     const moves = run.movements?.[id] || [];
     const arms = [...new Set((run.movements || []).flat().flatMap(m => m.split('>')))];
@@ -64,9 +69,9 @@ function renderInspector(container, run, runIndex) {
 
   function explain(d,c) {
     if (!c) return 'The recording contains the executed signals. It lacks the constraint state needed to explain why this stage ran.';
-    if (c.clearance > 0) return `The previous switch has ${fmt(c.clearance)} s of clearance left. Stage ${fmt(c.target)} is already committed and must receive its minimum green before another switch.`;
+    if (c.clearance > 0) return `The previous switch has ${fmt(c.clearance)} s of clearance left. ${actionName(c.target)} is already committed and must receive its minimum green before another switch.`;
     if (c.green < t.minimum_green_s && d.action !== c.target)
-      return `Stage ${fmt(c.target)} has served ${fmt(c.green)} s of its ${fmt(t.minimum_green_s)} s minimum green. It stays green for another ${fmt(t.minimum_green_s-c.green)} s before clearance.${(workbench&&!run.stages?.[d.action])||d.executed.some(([,states])=>states[0]===run.stages?.[d.action]) ? "" : " Stage "+fmt(d.action)+" receives no green in this interval."}`;
+      return `${actionName(c.target)} has served ${fmt(c.green)} s of its ${fmt(t.minimum_green_s)} s minimum green. It stays green for another ${fmt(t.minimum_green_s-c.green)} s before clearance.${(workbench&&!stageCodes?.[d.action])||d.executed.some(([,states])=>states[0]===stageCodes?.[d.action]) ? "" : " "+actionName(d.action)+" receives no green in this interval."}`;
     if (t.maximum_green_s != null && d.action === c.target && c.green + d.duration_s > t.maximum_green_s)
       return `The ${fmt(t.maximum_green_s)} s maximum green forces a switch to the next stage in the cycle even when the learner asks to stay.`;
     if (d.action === c.target) return 'The learner requested the active stage. The timing rules allow it to stay green.';
@@ -80,7 +85,7 @@ function renderInspector(container, run, runIndex) {
     const lanes = junction ? raw.length - 5 : 0;
     const tail = ['Current stage ID','Green age (s)','Clearance remaining (s)','Target stage ID','Horizon remaining (fraction)'];
     const labels = raw.map((_, i) => junction
-      ? i < lanes ? 'Lane '+(i+1)+' queue (veh)' : tail[i-lanes]
+      ? i < lanes ? 'Lane '+laneName(i)+' queue (veh)' : tail[i-lanes]
       : 'Input '+(i+1));
     const stages = run.stage_names?.length;
     const mapped = junction && run.input_name === 'traffic_v1' && stages > 0 &&
@@ -108,8 +113,8 @@ function renderInspector(container, run, runIndex) {
       '<thead><tr><th>Feature</th><th>Observed</th><th>Transform</th><th>Policy input</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
   }
   function requestService(d, segments) {
-    const code = run.stages?.[d.action];
-    if (!code || run.stages.filter(state=>state===code).length!==1)
+    const code = stageCodes?.[d.action];
+    if (!code || stageCodes.filter(state=>state===code).length!==1)
       return 'Requested stage service cannot be identified from the recorded signal codes.';
     const sameGreen = segments.filter(p => p.kind === 'green' && p.code === code);
     const greenSeconds = sum(sameGreen.map(p => p.seconds));
@@ -134,6 +139,7 @@ function renderInspector(container, run, runIndex) {
   });
   function queueDetail(before,after){
     if(!workbench)return '';
+    if(imported)return '<p class="sub">Bars follow the reviewed incoming lane order. See All recorded lanes for SUMO IDs.</p>';
     const arms=run.approachLanes||[];
     if(!after.length||before.length!==after.length||sum(arms.map(a=>a.count))!==after.length)
       return '<p class="sub">The saved queue counts cannot be mapped to approaches. Use the lane table to read values in recorded order.</p>';
@@ -162,7 +168,7 @@ function renderInspector(container, run, runIndex) {
     return `<details data-key="lanes" ${open}><summary>All recorded lanes</summary>
       <div class="ji-input-scroll" tabindex="0" role="region" aria-label="All recorded lane queues"><table class="ji-lane-table">
         <thead><tr><th scope="col">Lane</th><th scope="col">Before (veh)</th><th scope="col">After (veh)</th></tr></thead>
-        <tbody>${Array.from({length:count},(_,i)=>`<tr><th scope="row">${i+1}</th><td>${fmt(before[i])}</td><td>${fmt(after[i])}</td></tr>`).join('')}</tbody>
+        <tbody>${Array.from({length:count},(_,i)=>`<tr><th scope="row">${imported?i+1+' · ':''}${laneName(i)}</th><td>${fmt(before[i])}</td><td>${fmt(after[i])}</td></tr>`).join('')}</tbody>
       </table></div></details>`;
   }
   function bindLayers(){
@@ -198,7 +204,11 @@ function renderInspector(container, run, runIndex) {
     const open = key => keepOpen.includes(key) ? 'open' : '';
     const focus = document.activeElement;
     const restore = container.contains(focus) ? focus.dataset.ji : null;
-    const title = (id,fallback) => esc(run.stage_names?.[id] || fallback);
+    const title = (id,fallback) => {
+      if(!imported)return esc(run.stage_names?.[id]||fallback);
+      const source=imported.stage_indices[id],phase=imported.stages[source];
+      return phase?esc('Stage '+(source+1)+' · SUMO phase '+phase.phase):esc(fallback);
+    };
     const offset=workbench?Math.max(0,Math.min(index-8,steps.length-17)):0;
     const visible=workbench?steps.slice(offset,offset+17):steps;
     evidence.innerHTML = `<div class="ji${workbench?' ji-recorded':''}">
@@ -220,8 +230,9 @@ function renderInspector(container, run, runIndex) {
       </section>
       <div class="ji-grid">
         <section class="ji-box">
-          <div class="ji-head"><h3>Signal execution ${help('Stage IDs start at zero. Select an executed interval to inspect its indication. Arrows show permitted movements schematically, without lane geometry.')}</h3><strong>${fmt(d.time_s)}–${fmt(d.time_s+d.duration_s)} s</strong></div>
-          ${workbench&&run.approaches?.length?player.zoomControls():''}
+          <div class="ji-head"><h3>Signal execution ${help(imported?'Controller actions start at zero and follow the selected stages in source order. Lane centre lines use the imported geometry. Widths and turn curves are schematic.':'Stage IDs start at zero. Select an executed interval to inspect its indication. Arrows show permitted movements schematically, without lane geometry.')}</h3><strong>${fmt(d.time_s)}–${fmt(d.time_s+d.duration_s)} s</strong></div>
+          ${imported?'<p class="sub">Saved signal history. Exact replay and counterfactual branching are unavailable for imported junctions.</p>':''}
+          ${workbench&&(imported||run.approaches?.length)?player.zoomControls():''}
           <div class="ji-maps">
             <div>${diagram(d.action,'green','requested')}<div><small>Requested</small><b>${stage(d.action)}</b>${title(d.action,'')}</div></div>
             <div>${diagram(selected.id,selected.kind,'executed')}<div><small>Executed · ${fmt(selected.start)} s</small><b>${selected.label}</b>${title(selected.id,selected.kind==='green'?(workbench?'Stage unavailable':'Green'):selected.kind==='other'?'See signal codes':'Clearance')}</div></div>
@@ -237,15 +248,20 @@ function renderInspector(container, run, runIndex) {
           <div class="ji-note"><strong>${blocked(d)?'Request constrained':'Timing rule'}</strong> · ${explain(d,c)}</div>
           <p class="ji-service">${requestService(d,segments)}</p>
           <details data-key="signal" ${open('signal')}><summary>Signal codes and feasible stages</summary>
-            <p>Immediately feasible stages · ${c?.feasible_stages?.map(fmt).join(', ') || 'Unavailable'}</p>
+            ${imported?imported.stage_indices.map((source,action)=>{
+              const phase=imported.stages[source];
+              const links=imported.links.filter(link=>phase.links.includes(link.index));
+              return `<p><b>Action ${action} · ${title(action)}</b><br>${links.map(l=>'Link '+esc(l.index)+' · '+esc(l.from_lane)+' → '+esc(l.to_lane)).join('<br>')}</p>`;
+            }).join(''):''}
+            <p>Immediately feasible ${imported?'actions':'stages'} · ${c?.feasible_stages?.map(fmt).join(', ') || 'Unavailable'}</p>
             ${segments.map(p=>`<div class="ji-head"><span>${fmt(p.start)} s · ${p.label}</span><code>${esc(p.code)}</code></div>`).join('')}
           </details>
         </section>
         <section class="ji-box">
-          <div class="ji-head"><h3>Recorded queues ${help('Halted vehicles in recorded lane order. Before and after are decision snapshots. Approach totals use the catalogue lane order if the recording has the expected lane count. The interval total sums the queue at every simulated second.')}</h3>
+          <div class="ji-head"><h3>Recorded queues ${help(imported?'Counts of halted vehicles follow the imported lane order. The bars show snapshots before and after this decision.':'Halted vehicles in recorded lane order. Before and after are decision snapshots. Approach totals use the catalogue lane order if the recording has the expected lane count. The interval total sums the queue at every simulated second.')}</h3>
             <span>Vehicles</span></div>
           <div class="ji-row ji-key"><span>Before · ${previous.length?fmt(sum(previous)):'—'}</span><span>After · ${queues.length?fmt(sum(queues)):'—'}</span></div>
-          ${queues.length?`<div class="ji-bars" aria-hidden="true">${queues.map((v,i)=>`<div title="Lane ${i+1} · ${fmt(previous[i])} → ${fmt(v)} vehicles"><b>${fmt(v)}</b><div><i style="height:${100*(previous[i]??0)/peak}%"></i><i style="height:${100*v/peak}%"></i></div><span>${i+1}</span></div>`).join('')}</div>`:'<p>No ending queue measurements were saved. Check another recorded decision for queue counts.</p>'}
+          ${queues.length?`<div class="ji-bars" aria-hidden="true">${queues.map((v,i)=>`<div title="Lane ${laneName(i)} · ${fmt(previous[i])} → ${fmt(v)} vehicles"><b>${fmt(v)}</b><div><i style="height:${100*(previous[i]??0)/peak}%"></i><i style="height:${100*v/peak}%"></i></div><span>${i+1}</span></div>`).join('')}</div>`:'<p>No ending queue measurements were saved. Check another recorded decision for queue counts.</p>'}
           ${queueDetail(previous,queues)}
           ${laneTable(previous,queues,open('lanes'))}
           <div class="ji-head ji-reward"><h3>Reward check ${help('The recorded reward is compared with the package calculation from stored measurements. Neural network features are not used.')}</h3><code>${esc(run.reward || 'Unknown')}</code></div>

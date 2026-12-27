@@ -142,6 +142,27 @@ window.Designer=(()=>{
         openImport(container,owner,live);
         return;
       }
+      if(!extra.length&&!review&&/^junction-[a-f0-9]{64}$/.test(suffix)){
+        try{
+          const response=await fetch('/junctions/'+suffix.slice(9)+'/config');
+          const config=await response.json();
+          if(!live())return;
+          if(!response.ok)throw Error(config.error||'Check your saved junction.');
+          const bundle=config.environment.imported;
+          if(bundle.sha256!==suffix.slice(9))throw Error('Saved revision changed. Reopen Studies.');
+          const draft=newDraft(bundle.name);
+          draft.config=config;
+          delete draft.seedPolicy;
+          if(bundle.review.demand.mode==='generated')draft.seedPolicy={mode:'automatic'};
+          add(Study.checkDraft(draft));
+          history.replaceState(history.state,'','#designer/'+draft.id);
+          draw();
+          $('#designer-title').focus();
+        }catch(error){
+          if(live())openProblem(container,'Cannot use junction',error.message+' Return to Studies and check this import.');
+        }
+        return;
+      }
       if(!extra.length&&!review&&['new-demo','new-research','new-tempe_i744'].includes(suffix)){
         const preset=suffix.slice(4);
         if(!createPreset(preset)){
@@ -384,6 +405,24 @@ window.Designer=(()=>{
     if(d.config.training.recording)e.recording=clone(d.config.training.recording);
     const panel=$('#d-panel');
     if(!review){
+      const bundle=d.config.environment.imported;
+      if(bundle&&[1,2].includes(session.page)){
+        if(e.importHash!==bundle.sha256){
+          panel.innerHTML='<p role="status">Checking junction controls…</p>';
+          post('/junction/controls',{bundle}).then(controls=>{
+            if(!panel.isConnected)return;
+            e.importControls=controls;e.importHash=bundle.sha256;
+            draw();$('#d-panel').focus({preventScroll:true});
+          }).catch(error=>{
+            if(!panel.isConnected)return;
+            panel.innerHTML='<p role="alert">'+esc(error.message)+'</p><button>Check junction again</button>';
+            panel.querySelector('button').onclick=draw;
+          });
+          return;
+        }
+        const unavailable=e.importControls.unavailable_rewards;
+        api.caps={...api.caps,rewards:api.caps.rewards.filter(key=>!Object.hasOwn(unavailable,key)),unavailable};
+      }
       [renderScenario,renderController,Planner.fields,proposalPage][session.page](panel,api);
       const step=session.page;
       if(step<2){
@@ -1106,7 +1145,7 @@ window.Designer=(()=>{
       try{
         if(!active||owner!==current())return;
         const file=input.files[0];if(!file)return;
-        if(file.size>262144)throw Error('Choose a JSON file under 256 KiB.');
+        if(file.size>33554432)throw Error('Choose a JSON file under 32 MiB.');
         let data;
         try{data=JSON.parse((await file.text()).replace(/^\uFEFF/,''))}
         catch(error){if(error instanceof SyntaxError)throw Error('This file is not valid JSON. Export a fresh file or correct its JSON and try again.');throw error}

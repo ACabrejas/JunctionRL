@@ -2,7 +2,7 @@
 
 Run the examples from the project checkout after completing [installation](install.md). A wheel installation exposes the same commands and Python APIs. The files under `examples` come with the source archive. Give each new configuration a fresh output directory so that its checkpoints, manifests and measurements stay together.
 
-Use this JunctionRL 0.6.5 reference to compare the Workbench and CLI, inspect a saved experiment and connect a Python controller.
+Use this JunctionRL 0.6.6 reference to compare the Workbench and CLI, inspect a saved experiment and connect a Python controller.
 
 ## Command index
 
@@ -10,7 +10,8 @@ Every command accepts `--help` to display its exact option names, defaults and p
 
 | Command | Inputs | Result |
 | --- | --- | --- |
-| `junctionrl study` | [Study request and workspace](study.md) | JSON for discovery, review, approved execution, recovery and verified results. The [Batch operator](cloud-budget.md) has separate approval and spending controls. |
+| `junctionrl study` | [Study request and workspace](study.md) | JSON for discovery, review, approved execution, recovery and verified results. The [Batch operator](cloud-budget.md) has separate approval, imported-bundle transfer consent (`transfer_sha256`), and spending controls. |
+| `junctionrl junction` | `review --network FILE` takes optional `--routes` and `--settings`. Other actions require `--workspace DIR`. `save` also takes the review inputs and `--name`. | `list` shows saved digests. `config` and `export` require `--sha256`. Export also requires `--output` pointing to a new file. Use `import --bundle FILE` to install it in a second workspace. See the [worked examples](junctions.md#import-a-single-signalised-sumo-junction). |
 | `junctionrl-gui` | See [the workbench](gui.md) | Opens the local workbench. Use `--workspace PATH` to return to [notes, investigations](research.md) and jobs. Use `--batch-preview` for offline review or `--batch-live` for experimental Google Batch operations. |
 | `junctionrl-deploy` | See [the deployment guide](deployment.md) | Prepares files for a scheduler without submitting a job |
 | `junctionrl preset` | Optional `NAME`, then optional `--overrides JSON_FILE` and `--output NEW_FILE` | Lists preset descriptions as JSON or exports one normalised YAML definition. Use `-` for overrides on standard input. |

@@ -1,6 +1,8 @@
 include assets/junctionrl.svg assets/decision-detail.png
 include tests/gui-*.cjs tests/guiHarness.cjs
 include examples/study.json
+include examples/junctions/three.net.xml examples/junctions/three.rou.xml examples/junctions/three-generated.json
+include examples/junctions/skewed-four.net.xml examples/junctions/skewed-four.rou.xml
 include Dockerfile .dockerignore CITATION.cff CONTRIBUTING.md mkdocs.yml
 recursive-include examples *.py *.ipynb *.md
 global-exclude *.pyc

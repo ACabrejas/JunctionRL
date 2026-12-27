@@ -165,6 +165,8 @@ def _command(root, folder, run, action, data):
             allowance = operator.budget()
             _check(allowance["allowed"] and data["approved_sha256"] == allowance["approval"],
                    "Approval must match the pending review and current cloud budget.")
+            if "transfer_sha256" in data:
+                return operator.submit(data["approved_sha256"], transfer_sha256=data["transfer_sha256"])
             return operator.submit(data["approved_sha256"])
         if action == "refresh":
             return operator.refresh()
@@ -199,7 +201,7 @@ def _command(root, folder, run, action, data):
 
 
 def _dispatch(server, action, data):
-    optional = {"prepare": {"resources"}, "retrieve": {"generation"}}.get(action, set())
+    optional = {"prepare": {"resources"}, "retrieve": {"generation"}, "submit": {"transfer_sha256"}}.get(action, set())
     _check(action in _FIELDS and isinstance(data, dict) and set(data) - optional == _FIELDS[action],
            "Invalid Batch action or fields.")
     transport = getattr(server, "batch_run", None)

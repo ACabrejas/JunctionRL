@@ -97,4 +97,67 @@ Stage indices are zero-based positions in each layout's full catalogue. Both the
 
 Before a junction reaches the simulator, `build_network` runs `netconvert` to generate the internal lane geometry and conflict matrix. The builder maps every controlled traffic-light link back to that matrix, checks both directions of every pair of links given green together and rejects any stage containing a crossing or merging conflict. It also checks that the default fixed cycle gives green to every legal connection. Green indications use SUMO's priority `G` so protected drivers enter without yielding inside the box, while all remaining links display red `r`. On shared lanes such as `[W/S]` on `arterial_cross`, a single lane-level queue count hides whether the front vehicle intends to turn or continue straight. For that reason, `env.baseline("queue")` credits a lane to a stage only when every legal connection leaving that lane is green. See [SUMO road networks](https://sumo.dlr.de/docs/Networks/SUMO_Road_Networks.html#requests) and [SUMO traffic lights](https://sumo.dlr.de/docs/Simulation/Traffic_Lights.html) for the underlying XML format.
 
+## Import a single signalised SUMO junction
+
+Choose **Import SUMO junction** in the [Workbench](gui.md#import-a-single-signalised-sumo-junction) or use the commands below. Bring a UTF-8 `.net.xml` and, if you have scheduled departures, a `.rou.xml`. You can also open a portable junction JSON file on its own.
+
+### Which networks work?
+
+Use a vehicle-only network with **one signalised intersection**, one controller and one static programme starting at phase zero with zero offset. Road endpoints and unambiguous exit continuations are allowed. Each controlled movement needs its own signal index. The importer reads the geometry, controlled links, programme and conflicts with [sumolib](https://eclipse.dev/sumo/docs/Tools/Sumolib.html).
+
+- Use at least two distinct protected green stages covering all controlled movements. Each [SUMO phase](https://eclipse.dev/sumo/docs/Simulation/Traffic_Lights.html) must have a positive whole-second duration. Follow each green (`G` or `r` for each link) with matching amber (every `G` becomes `y`) and then all red. Use the same amber duration throughout and the same all-red duration throughout. These clearance phases are locked.
+- JunctionRL checks the network's [conflict matrix](https://eclipse.dev/sumo/docs/Networks/SUMO_Road_Networks.html#requests) and rejects conflicting greens and protected movements merging into the same lane. This assumes SUMO's conflict data describe the junction correctly. Review the movements yourself, especially after manual XML edits. A successful import does not certify the geometry or establish safe timings for real traffic.
+- Select at least two stages in source order, keeping every movement covered. Controller timing is separate from the programme's green durations. Defaults are 6 s minimum, 45 s maximum and a 24 s fixed reference threshold. Set positive whole seconds with the threshold between the bounds. The fixed controller checks the threshold at decision boundaries, so actual green duration can differ.
+
+### Portable worked examples (both demand paths)
+
+Start in the extracted source archive with [SUMO support](install.md) installed. The original synthetic files under `examples/junctions/` use the project's MIT licence. Try the three-arm example below, or replace both XML filenames with `skewed-four.net.xml` and `skewed-four.rou.xml` for a four-arm junction with an exit bend.
+
+**Fixed departures.** Inspect the movements and demand before saving. The supplied file lists eight vehicles, with the last departure at 39 seconds.
+
+```sh
+junctionrl junction review --network examples/junctions/three.net.xml --routes examples/junctions/three.rou.xml
+junctionrl junction save --workspace my-study --name "Three-arm fixed" --network examples/junctions/three.net.xml --routes examples/junctions/three.rou.xml
+```
+
+Use explicit passenger vehicles in departure order with nonnegative times in seconds, down to millisecond precision. Each [vehicle](https://eclipse.dev/sumo/docs/Definition_of_Vehicles,_Vehicle_Types,_and_Routes.html) needs one inline route or a route defined earlier. Start with an incoming edge and a reachable outgoing edge. Further edges must follow unambiguous exits. Automatic or manual seeds can change while the supplied departures repeat across training, validation and evaluation. Treat these as repeated use of the same traffic schedule. Departures at or beyond the episode horizon fall outside the run.
+
+**Generated demand.** Leave out the route file. Review the approach volumes and turning fractions in `three-generated.json`. For example, `quartz.in` has an expected 400 vehicles per hour, with 25% going to `birch+out` and 75% to `ceramic-out`.
+
+```sh
+junctionrl junction review --network examples/junctions/three.net.xml --settings examples/junctions/three-generated.json
+junctionrl junction save --workspace my-study --name "Three-arm generated" --network examples/junctions/three.net.xml --settings examples/junctions/three-generated.json
+```
+
+Each approach has one arrival trial per second, with probability equal to the hourly rate divided by 3,600. The traffic seed drives arrivals and turns. To change timing or select stages, add `timing` or `stage_indices` to the settings JSON. Stage indices start at zero. The timing keys are `minimum_green_s`, `fixed_green_s` and `maximum_green_s`.
+
+**Move the junction to a second workspace.** Run `junctionrl junction list --workspace my-study`. Copy the full 64-character `sha256` for one saved name. In a POSIX shell, run `read -r digest`, paste the digest and press Enter. In PowerShell, run `$digest = Read-Host 'Junction SHA-256'` instead. Choose a new output filename to avoid overwriting an earlier export.
+
+```sh
+junctionrl junction export --workspace my-study --sha256 "$digest" --output three-bundle.json
+junctionrl junction import --workspace clean-workspace --bundle three-bundle.json
+junctionrl junction config --workspace clean-workspace --sha256 "$digest"
+```
+
+Review reads the files locally. Saving a new revision checks 30 simulated seconds in SUMO using seed 42, with a 20-second process timeout. Import into a fresh workspace verifies the digest, reconstructs the review and runs that local check. A workspace can reuse the check for an identical revision. The final command prints a starter configuration. It does not start training.
+
+### Study settings and limitations
+
+- **Use in Designer** and `junctionrl junction config` start from the short PPO demo with `queue_sum`, 108 s episodes and decisions every 9 s. For a research study, choose the horizon, learning settings, reward, traffic schedule, validation frequency and recording profile explicitly.
+- Imported studies use `environment.kind = junction`, `scenario = imported` and `demand = imported`. The version 1 `junctionrl.sumo-junction` bundle in `environment.imported` contains the original XML, settings, reviewed lane and stage order and a SHA-256 digest. Change timing, demand and stage selection through review, then save a new revision.
+- Use the fixed and queue baselines. For an import, the queue baseline counts a lane once if any of its movements has green in that stage. The first vehicle in a shared lane may be waiting for a different movement. Extra reference controllers, detector dropout, pedestrians and custom fleet composition are unavailable. Both raw and `traffic_v1` inputs and the minimal, research and diagnostic recording profiles are supported. Exact replay, counterfactual branching, observation projection and offline batch learning are unavailable.
+- Start with `queue_sum` or `queue_squared`. The `total_delay` reward and rewards requiring pedestrian data or built-in demand normalisation are unavailable. Downstream rewards require mapped outgoing lanes. These restrictions also apply to individual terms in a reward combination.
+- **Before sharing**, check the name and both XML files for sensitive data. Comments can contain absolute paths from `netconvert`. The bundle preserves these comments. Clean the source and save a fresh revision before sharing. Each [Batch submission or retry](cloud-budget.md) requires separate permission to transfer the reviewed bundle.
+
+### NetEdit remedies for rejected imports
+
+| Problem | What to change |
+| --- | --- |
+| Multiple controllers, forks or a nonzero offset | In NetEdit, isolate one intersection and export a single static programme starting at zero. |
+| Permissive `g`, shared signal indices or conflicting greens | Review the TLS connections in NetEdit. Give each movement a separate index and separate conflicting movements into protected stages. |
+| Missing clearance or an uncovered movement | Restore the matching amber and all-red phases after each green. Select a stage that serves the missing link. |
+| Unknown route, `vType` or external include | Supply explicit vehicles and self-contained routes. Check that the route's first turn exists and that each subsequent edge follows an unambiguous exit. |
+| Zero traffic or invalid splits | Set each approach to 0–3,600 vehicles per hour, with at least one positive rate. Include every reachable exit and give its fraction between 0 and 1. Each approach's fractions must sum to 1. |
+| Files too large | The two XML files together may occupy 2 MiB and the canonical bundle 3 MiB. Remove unused geometry or define a repeated route once and refer to it by name. |
+
 Next, work through [stage requests and clearance](stages.md) to trace how the one-second clock turns stage choices into driver indications, or visit [layouts](layouts.md) to see how changing approach length, lane counts and shared turns alters controller behaviour.

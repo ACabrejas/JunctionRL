@@ -290,7 +290,7 @@ def _measure(variant, config, pairs, metrics):
     reference = reference_controls(config)
     return (seeds, traffic, training["episodes"], training["traffic_seeds"], config["validation"],
             [env.get(k) for k in physical], reference.get("signalTiming"), reference["fixedGreenSeconds"],
-            evaluation_protocol(config["evaluation"]), routes)
+            evaluation_protocol(config["evaluation"]), routes, env.get("imported", {}).get("sha256"))
 
 
 def results(job_dir: Path, job: dict, metrics: list[str]) -> dict:
@@ -316,6 +316,9 @@ def results(job_dir: Path, job: dict, metrics: list[str]) -> dict:
             variant.update(attemptId=attempt, citations=citations, training=exposure,
                            checkpointValidation=checkpoint_validation)
             match[index] = _measure(variant, config, pairs, metrics)
+            if bundle := config["environment"].get("imported"):
+                variant["importedJunction"] = dict(name=bundle["name"], sha256=bundle["sha256"],
+                                                   demandMode=bundle["review"]["demand"]["mode"])
             networks[index - 1] = network_preview(config)
             configs.append(config)
             variant["verified"] = True
@@ -340,6 +343,9 @@ def results(job_dir: Path, job: dict, metrics: list[str]) -> dict:
         "Review admission and completion alongside queue and in-network loss. Lower loss alone does not establish better service.",
     ]
     for variant in variants:
+        if variant.get("importedJunction", {}).get("demandMode") == "fixed":
+            limitations.append(f"Variant {variant['variant']} repeats the supplied vehicle schedule in all "
+                               "splits. Held-out seed labels do not establish independent traffic.")
         validation = variant.get("checkpointValidation")
         if validation and validation["status"] != "verified":
             limitations.append(f"Variant {variant['variant']} checkpoint validation {validation['status']}. "

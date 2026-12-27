@@ -61,3 +61,8 @@
 }
 
 .rr .rr-facts dt small{display:block;margin-top:4px}
+
+.d-import-summary{margin:14px 0;border-left:4px solid #10796d;border-radius:6px;background:#edf7f6;padding:14px 16px;overflow-wrap:anywhere}
+.d-import-summary p{margin:6px 0}
+.d-import-summary summary{cursor:pointer;color:var(--teal);font-weight:600;padding:6px 0}
+.d-import-summary code{white-space:normal}

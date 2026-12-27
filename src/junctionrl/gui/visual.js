@@ -87,8 +87,44 @@
       <p class="sub">A request can leave the active stage unchanged.${duration%interval?' The last request spans '+fmt(duration%interval)+' s.':''}</p>`;
   }
 
+  function importedScenario(container,ctx,env){
+    const bundle=env.imported, review=bundle.review;
+    const fixed=review.demand.mode==='fixed', timing=review.timing;
+    container.innerHTML=`<div class="vj"><section class="box">
+      <h2 data-field="environment.scenario" tabindex="-1">${esc(bundle.name)}</h2>
+      <p data-field="environment.demand" tabindex="-1"><strong>${fixed?'Fixed schedule · repeated traffic':'Generated demand · seeded traffic'}</strong>
+      · ${review.lanes.length} incoming lanes · ${review.stage_indices.length} actions</p>
+      <p>${fixed?'Training, validation and final evaluation reuse the same departures. Changing the traffic seed does not produce an independent schedule.':'The same traffic seed reproduces the generated departure schedule for this definition.'}</p>
+      <div id="draftGeometry"></div>
+      <details><summary>Traffic and source identity</summary>
+        ${fixed?`<p>${fmt(review.demand.vehicles)} vehicles · last departure ${fmt(review.demand.last_depart_s)} s. Departures at or beyond the episode length are excluded.</p>`:
+          review.demand.approaches.map(a=>`<p><b>${esc(a.edge)}</b> · ${fmt(a.vehicles_per_hour)} vehicles/h · ${Object.entries(a.turns).map(([k,v])=>esc(k)+' '+esc(v)).join(', ')}</p>`).join('')}
+        <p>Bundle SHA-256 <code style="overflow-wrap:anywhere">${esc(bundle.sha256)}</code></p>
+        <p>Use Import SUMO junction in Studies to review different files, demand or green limits as a separate revision.</p>
+      </details></section>
+      <section class="box"><h2>Decision clock</h2>
+        <p>The starter uses a short demonstration horizon. Choose an episode length that covers your departures and allows time for trips to finish.</p>
+        <div class="vj-pair">${number('environment.duration_s','Episode length (s)',env.duration_s,'1',1,'Departures at or after the end of an episode are excluded.')}
+        ${number('environment.decision_s','Decision interval (s)',env.decision_s??3,'1',1,'Seconds between signal requests. Green limits and clearances still apply.')}</div>
+        <div class="vj-clock"></div>
+        <p>Green ${fmt(timing.minimum_green_s)}–${fmt(timing.maximum_green_s)} s · Fixed reference ${fmt(review.fixed_green_s)} s · Amber ${fmt(timing.amber_s)} s · All red ${fmt(timing.all_red_s)} s</p>
+        <p class="sub">Fixed checks its green threshold at decision boundaries. The actual switch can come later. Queue uses lane queues, so turns sharing a lane can tie.</p>
+        <p class="sub">The reviewed programme fixes the clearance intervals. Choose a different approved bundle to change the junction.</p>
+      </section></div>`;
+    JunctionMap.mount(container.querySelector('#draftGeometry'),review);
+    const refresh=()=>{container.querySelector('.vj-clock').innerHTML=clock(env)};
+    refresh();
+    for(const key of ['duration_s','decision_s']){
+      const input=control(container,'environment.'+key);
+      input.oninput=()=>{
+        env[key]=Number.isFinite(input.valueAsNumber)?input.valueAsNumber:null;
+        ctx.change(input.dataset.field,env[key]);refresh();
+      };
+    }
+  }
   window.renderScenario=(container,ctx)=>{
     const {caps}=ctx, env=structuredClone(ctx.config.environment);
+    if(env.scenario==='imported')return importedScenario(container,ctx,env);
     const {scenarios}=caps;
     const benchmark=caps.evaluationControls?.benchmark;
     const isBenchmark=benchmark?.config.environment.scenario===env.scenario;
@@ -372,6 +408,9 @@
         <p class="sub">Choose what the learner tries to improve. Link the discount to simulated time to compare decision intervals on the same time scale.</p>
         <div class="vj-reward">
           ${select('environment.reward','Reward',[...caps.rewards,'weighted'],env.reward_combination?'weighted':env.reward??'queue_sum',v=>v==='weighted'?'Weighted combination':pretty(v),'Vehicle-compatible rewards with package defaults. Selecting a new reward replaces any reward-specific parameters and interval objective.')}
+          ${caps.unavailable?`<details><summary>Why are some rewards unavailable?</summary>
+            <p>Choose a reward supported by the imported lanes and demand. No pedestrian service or built-in demand profile is assumed.</p>
+            ${Object.entries(caps.unavailable).map(([name,reason])=>'<p><b>'+esc(name)+'</b> · '+esc(reason)+'</p>').join('')}</details>`:''}
             <button type="button" class="vj-linkReward"></button>
           <div class="vj-formula"></div>
           <div class="vj-terms"></div>
@@ -390,8 +429,8 @@
       const info=spec();
       const features=info?[info.off_policy?'Off-policy':'On-policy',info.policy,info.masked?'Action masking':null,info.recurrent?'Recurrent':null].filter(Boolean):[];
       const junction=caps.scenarios[env.scenario];
-      const laneCount=junction?.approach_lanes?.reduce((sum,arm)=>sum+arm.count,0);
-      const stageCount=env.stage_indices?.length??junction?.stages?.length;
+      const laneCount=env.imported?.review.lanes.length??junction?.approach_lanes?.reduce((sum,arm)=>sum+arm.count,0);
+      const stageCount=env.imported?.review.stage_indices.length??env.stage_indices?.length??junction?.stages?.length;
       const shape=!env.observation_profile&&laneCount&&stageCount?laneCount+5+(algo.inputs==='raw'?0:2*(stageCount-1)):null;
       find('method').innerHTML=`<div>${features.map(f=>'<span>'+esc(f)+'</span>').join('')}<span>Device · ${esc(algo.device??'cpu')}</span></div>
         <details class="vj-method-info"><summary>What these settings mean</summary>
@@ -421,7 +460,7 @@
       </fieldset>`;
       const history=control(host,'environment.observation_profile.history');
       const width=()=>{
-        const lanes=caps.scenarios[env.scenario]?.approach_lanes?.reduce((n,lane)=>n+lane.count,0);
+        const lanes=env.imported?.review.lanes.length??caps.scenarios[env.scenario]?.approach_lanes?.reduce((n,lane)=>n+lane.count,0);
         const frame=profile.fields.reduce((n,key)=>n+(key==='queues'?lanes:1),0);
         find('width').textContent=Number.isFinite(frame)&&Number.isInteger(profile.history)&&profile.history>=1&&profile.history<=8?
           frame+' values per frame × '+profile.history+' frames = '+(frame*profile.history)+' policy inputs':'Check the history length for the effective input width.';

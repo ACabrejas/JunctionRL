@@ -115,9 +115,15 @@ class MeasuredEnv(gym.Wrapper):
             self.groups = tuple((lane,) for lane in sim.network.lanes)
         self.lanes = tuple(lane for group in self.groups for lane in group)
         conn = getattr(sim, "_connection", None) or sim._conn
-        self.signals = tuple(sorted(conn.trafficlight.getIDList()))
-        self.masses = {}
         from .junction_env import JunctionEnv
+
+        if getattr(sim, "imported", None) is not None:
+            self.signals = (sim.network.tls,)
+            self._import_rate = (fsum(row["vehicles_per_hour"] for row in sim.demand["approaches"])
+                                 if sim.demand["mode"] == "generated" else None)
+        else:
+            self.signals = tuple(sorted(conn.trafficlight.getIDList()))
+        self.masses = {}
 
         self._subscriptions = None
         if (self._sample_vehicles and not self.signals_only
@@ -133,7 +139,7 @@ class MeasuredEnv(gym.Wrapper):
             self.connections = []
             for tls in self.signals:
                 pairs = [(link[0], link[1]) for group in conn.trafficlight.getControlledLinks(tls)
-                         for link in group if link[0] in self.lanes]
+                         for link in group if link[0] in self.lanes and link[1]]
                 self.connections.append((sorted({a for a, b in pairs}), sorted({b for a, b in pairs})))
             self.outgoing = sorted({lane for _, lanes in self.connections for lane in lanes})
             self.capacity = {lane: max(1, int(conn.lane.getLength(lane) / 7.5)) for lane in self.outgoing}
@@ -355,13 +361,16 @@ class MeasuredEnv(gym.Wrapper):
                        pedestrian_max_wait_seconds=self.ped_max, pedestrian_throughput=self.ped_out)
             self.previous_ped, self.previous_ped_wait = self.ped_queue, self.ped_wait
         # Exogenous hourly demand on configured arms, fixed within each demand bin.
-        rates = self.sim.demand.hourly_rates_by_approach
-        index = (info["sim_time_s"] - 1) * len(rates["N"]) // self.sim.duration
-        demand = sum(values[index] for arm, values in rates.items()
-                     if self.sim.scenario not in ("tee", "urban_t") or arm != "N")
-        demand += (len(self.signals) - 1) * (rates['E'][index] + rates['W'][index])
-        if self.sim.scenario == "five_leg":
-            demand += 0.225 * (rates["E"][index] + rates["W"][index])
+        if getattr(self.sim, "imported", None) is not None:
+            demand = self._import_rate
+        else:
+            rates = self.sim.demand.hourly_rates_by_approach
+            index = (info["sim_time_s"] - 1) * len(rates["N"]) // self.sim.duration
+            demand = sum(values[index] for arm, values in rates.items()
+                         if self.sim.scenario not in ("tee", "urban_t") or arm != "N")
+            demand += (len(self.signals) - 1) * (rates['E'][index] + rates['W'][index])
+            if self.sim.scenario == "five_leg":
+                demand += 0.225 * (rates["E"][index] + rates["W"][index])
         extra = {}
         if self.downstream:
             extra = dict(network_pressure=self.pressure, downstream_occupancy=self.occupancy,

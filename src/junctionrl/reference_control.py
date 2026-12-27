@@ -20,6 +20,8 @@ def _fields(value, expected, label):
 
 def reference_stage_order(environment):
     """Return the effective cyclic order in original scenario stage indices."""
+    if environment["scenario"] == "imported":
+        raise ValueError("Optional reference controllers are unavailable for imported SUMO junctions.")
     if environment["scenario"] == TEMPE_SCENARIO:
         from .tempe_i744 import CYCLE
 
@@ -117,6 +119,8 @@ def _actuated(settings, timing):
 
 def controlled_lane_pairs(scenario):
     """Return allowed vehicle connections using the checked scenario geometry."""
+    if scenario == "imported":
+        raise ValueError("Optional reference controllers and detector dropout are unavailable for imported SUMO junctions.")
     if scenario == TEMPE_SCENARIO:
         from .tempe_i744 import controlled_links
 
@@ -156,6 +160,9 @@ def normalize_reference_controllers(entries, environment):
         raise ValueError("reference_controllers accepts webster, detector_actuated and max_pressure")
     if not entries:
         return {}
+    if environment.get("scenario") == "imported":
+        raise ValueError("Imported SUMO junctions support only the built-in fixed and queue baselines; "
+                         "optional reference_controllers are unavailable.")
     if environment["kind"] != "junction" or environment.get("pedestrians", 0) or environment.get("decision_s", 3) != 1:
         raise ValueError("reference_controllers requires a vehicle-only junction with decision_s=1")
     timing = junction_timing(environment)

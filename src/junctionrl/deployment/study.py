@@ -43,7 +43,7 @@ def dispatch(workspace: Path, action: str, data: dict) -> dict:
             raise ValueError("Invalid Batch prepare fields.")
         validate_target(fields["target"])
         server.batch_account = active_account()
-    if action == "submit" and set(fields) == {"jobId", "attemptId", "approved_sha256"}:
+    if action == "submit" and set(fields) - {"transfer_sha256"} == {"jobId", "attemptId", "approved_sha256"}:
         # Replaying an already accepted command is a read, even after a disconnect.
         current = batch.dispatch(server, "current", {"jobId": fields["jobId"]})
         if (current["review"]["attempt"] == fields["attemptId"]
@@ -57,9 +57,10 @@ def dispatch(workspace: Path, action: str, data: dict) -> dict:
             raise ValueError("Approval must match the current Batch attempt and budget.")
         if not review.get("account_sha256"):
             raise ValueError("Prepare again with live: true to review the active Google Cloud account.")
-        from .operator import account_digest
+        from .operator import account_digest, check_transfer
         from .readiness import active_account
 
+        check_transfer(review, fields.get("transfer_sha256"))
         server.batch_account = active_account()
         if account_digest(server.batch_account) != review["account_sha256"]:
             raise ValueError("Google Cloud account changed. Prepare and approve a fresh review.")

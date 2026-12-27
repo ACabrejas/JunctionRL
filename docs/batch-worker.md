@@ -6,10 +6,18 @@ an operator builds the CPU worker once and shares its immutable reference
 with authorised users. JunctionRL does not publish an official worker image.
 
 Use a worker built from the release recorded in `plan.json`. For a new
-0.6.5 plan, record the full 0.6.5 commit and build a matching image.
+0.6.6 plan, record the full 0.6.6 commit and build a matching image.
 Keep the earlier digest and journal for existing attempts. Changing
 hidden widths alone requires a new plan and review, but you can reuse
 a verified image when its version, extra and backend still match.
+
+For an imported junction, use the same worker image as built-in scenarios.
+Keep private networks, routes and workspaces out of the build context.
+The operator stages approved sources inside the training files only after
+[separate transfer consent](deployment.md#deploy-an-imported-junction).
+The worker must have SUMO and its network reader. Its local compatibility
+check runs before training and uses part of the task deadline. A successful
+image check alone cannot qualify a particular junction.
 
 ## Build from a release
 
@@ -58,7 +66,7 @@ Run this setup once and then choose **one** source route.
 ```bash
 set -euo pipefail
 umask 077
-version=0.6.5
+version=0.6.6
 evidence=$(mktemp -d)
 printf 'Private evidence: %s\n' "$evidence"
 mkdir "$evidence/source"
@@ -66,8 +74,8 @@ mkdir "$evidence/source"
 
 ### Release archive without Git
 
-From the [official release](https://github.com/ACabrejas/JunctionRL/releases/tag/v0.6.5)
-download the named `junctionrl-0.6.5.tar.gz` asset and `SHA256SUMS` to
+From the [official release](https://github.com/ACabrejas/JunctionRL/releases/tag/v0.6.6)
+download the named `junctionrl-0.6.6.tar.gz` asset and `SHA256SUMS` to
 the current directory. Skip GitHub's automatically generated source archives.
 Follow the tag's commit link and copy the full 40-character commit SHA.
 For annotated tags use the commit the tag resolves to. The archive checksum

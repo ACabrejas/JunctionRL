@@ -2,6 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Experiment explorer · JunctionRL</title>
 <style>
+#junctionEvidence{overflow-wrap:anywhere}
 *{box-sizing:border-box}body{font:16px/1.55 system-ui;background:#f3f6f6;color:#152e42;margin:0}
 main{max-width:1190px;margin:auto;padding:clamp(12px,3vw,38px)}
 section,details{background:white;padding:clamp(14px,2vw,24px);border:1px solid #d2dfe3;border-radius:14px;margin:18px 0}
@@ -31,7 +32,8 @@ pre{overflow:auto;font-size:12px}summary{cursor:pointer}p{max-width:90ch}#legend
 <label>Rolling window<input id="window" type="number" min="1" value="25"></label></div>
 <div id="legend"></div><div class="plot" id="curve"></div><p id="range"></p>
 <button id="svg">Save plot · SVG</button><button id="csv">Raw episodes · CSV</button><button id="displayCsv">Displayed curve · CSV</button></section>
-<section><div class="tag">02 · Generalisation within the demand profile</div><h2>Final policy on held-out traffic</h2>
+<section><div class="tag" id="trafficScope">02 · Generalisation within the demand profile</div><h2 id="trafficTitle">Final policy on held-out traffic</h2>
+<p id="junctionEvidence" hidden></p>
 <div class="controls"><label>Outcome<select id="outcome"></select></label><label>Reference<select id="ref"></select></label></div>
 <p>Each point subtracts the reference from the learner on one traffic draw. A controller can record lower in-network loss simply because fewer vehicles enter. Check how many entered and arrived for the same scheduled demand. Arrival-only means exclude unfinished trips.</p>
 <div class="plot" id="paired"></div><div class="plot"><table id="scores"></table></div>
@@ -39,7 +41,7 @@ pre{overflow:auto;font-size:12px}summary{cursor:pointer}p{max-width:90ch}#legend
 <p>Each row summarises paired traffic draws for one trained policy. The range is across those draws. Repeated traffic draws do not increase the number of independently trained policies. Loss and waiting stop at the episode boundary.</p>
 <button id="pairs">Paired measurements · CSV</button><button id="saveEval">Save differences · SVG</button></section>
 <section id="validation" hidden><h2>Saved policies on validation traffic</h2>
-<p>Each point averages the same validation traffic seeds at one checkpoint. The horizontal axis gives completed episodes. Supplemental scores are separate. Held-out evaluation uses the final checkpoint.</p>
+<p>Each point averages the same validation traffic seeds at one checkpoint. The horizontal axis gives completed episodes. Supplemental scores are separate. Evaluation uses the final checkpoint.</p>
 <p id="validationCoverage"></p>
 <div class="plot" id="validationPlot"></div><button id="saveValidation">Save validation · SVG</button></section>
 <section><h2>Optimisation diagnostics</h2><p id="missing"></p>
@@ -146,7 +148,7 @@ function render(){
  const both=k=>count(ev,k)+' / '+count(base,k);
  row([label(p),num(p.resources?.training_elapsed_s),ds.length,...[avg(a),avg(b),avg(d),Math.min(...d),Math.max(...d)].map(num),count(ev,'scheduled'),both('inserted'),both('arrived')]);return ds
  });
- plot('paired',delta,name(metric)+' · difference from '+ref,'Held-out traffic seed',true);
+ plot('paired',delta,name(metric)+' · difference from '+ref,current[0].importedJunction?.repeatedTraffic?'Evaluation seed · fixed schedule':'Held-out traffic seed',true);
  const checkpoints=current.map(p=>{
  const groups=new Map();
  for(const row of p.checkpoints||[]){
@@ -209,7 +211,15 @@ function choose(){
  const resumed=current.filter(p=>p.resume_count);
  if(resumed.length)$('notice').textContent+=' Resumed '+resumed.map(p=>'seed '+p.seed+' ('+p.resume_count+' restarts, '+p.discarded+' discarded prefix decisions)').join(', ')+'. Continuation can differ from uninterrupted training.';
  text('network',current[0].network?.summary_text||'No network description was recorded for this run.');
- text('config',JSON.stringify(current.map(({run,seed,config,network,training_provenance,runtime,checkpoint,resources,resume_count,discarded})=>({run,seed,config,network,training_provenance,runtime,checkpoint,resources,resume_count,discarded})),null,2));
+ const junction=current[0].importedJunction;
+ text('trafficScope',junction?.repeatedTraffic?'02 · Repeated departures':'02 · Generalisation within the demand profile');
+ text('trafficTitle',junction?.repeatedTraffic?'Final policy on the supplied schedule':'Final policy on held-out traffic');
+ $('junctionEvidence').hidden=!junction;
+ if(junction)text('junctionEvidence',junction.name+' · SUMO signal '+junction.tls+' · programme '+junction.program+
+   ' · source phases in action order '+junction.sourcePhases.join(', ')+'. '+
+   (junction.repeatedTraffic?'Training, validation and evaluation repeat the same departures. Changing seeds cannot establish generalisation to unseen demand.':'Traffic is generated from the reviewed approach rates and turn fractions.')+
+   ' Bundle '+junction.sha256+'. The manifest contains the original files.');
+ text('config',JSON.stringify(current.map(({run,seed,config,importedJunction,network,training_provenance,runtime,checkpoint,resources,resume_count,discarded})=>({run,seed,config,importedJunction,network,training_provenance,runtime,checkpoint,resources,resume_count,discarded})),null,2));
  render()
 }
 for(const id of ['algo','experiment','scenario','reward','hold','seed'])$(id).onchange=choose;

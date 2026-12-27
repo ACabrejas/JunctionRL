@@ -1,0 +1,10 @@
+{
+  "demand": {
+    "mode": "generated",
+    "approaches": [
+      {"edge": "quartz.in", "vehicles_per_hour": 400, "turns": {"birch+out": 0.25, "ceramic-out": 0.75}},
+      {"edge": "ceramic-in", "vehicles_per_hour": 500, "turns": {"birch+out": 0.6, "quartz.out": 0.4}},
+      {"edge": "birch+in", "vehicles_per_hour": 600, "turns": {"ceramic-out": 0.7, "quartz.out": 0.3}}
+    ]
+  }
+}

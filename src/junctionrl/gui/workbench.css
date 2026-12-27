@@ -325,3 +325,11 @@
 }
 @media(prefers-reduced-motion:reduce){.wb *{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 @media(forced-colors:active){.wb [aria-current]{border:2px solid Highlight!important}}
+.wb-junctions{border-top:1px solid #d4dfe5;margin-top:1.2rem;padding-top:1rem}
+.wb-junctions h3{margin:0 0 .25rem}
+.wb-junctions .wb-start-head{flex-wrap:wrap;gap:.8rem}
+.wb-junctions .wb-start-head>div,.wb-junction>div{flex:1 1 18rem;min-width:0;overflow-wrap:anywhere}
+.wb-junction{display:flex;align-items:center;flex-wrap:wrap;gap:.75rem;padding:.8rem 0;border-top:1px solid #d4dfe5}
+.wb-junction small{display:block;margin-top:.25rem}
+.wb .wb-junctions .wb-junction small{color:#d3edef;font-size:15px}
+.wb .wb-junctions .wb-junction,.wb .wb-junctions{border-color:#ffffff4d}

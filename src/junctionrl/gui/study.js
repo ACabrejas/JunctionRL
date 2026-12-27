@@ -79,7 +79,7 @@ const Study = (() => {
     const c=d.config;
     fields(c,'config',['environment','algorithm','training','validation','evaluation']);
     fields(c.environment,'environment',['kind','scenario','duration_s'],
-      ['decision_s','reward','demand','composition','pedestrians','reward_parameters','interval_reward','stage_indices','fixed_green_s','signal_timing',
+      ['imported','decision_s','reward','demand','composition','pedestrians','reward_parameters','interval_reward','stage_indices','fixed_green_s','signal_timing',
        'observation_profile','reward_combination']);
     expect(c.environment.kind==='junction','environment.kind','The designer currently supports junctions. Choose a junction preset or use the command-line experiment for a corridor.');
     fields(c.algorithm,'algorithm',['name'],['parameters','device','inputs']);

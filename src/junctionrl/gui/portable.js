@@ -59,8 +59,8 @@
     const doc={format,version:1,execution:'planning-only',packageVersion,seedMode:'explicit',
       comparison:structuredClone(draft.comparison),variants:structuredClone(variants)};
     doc.definitionId=await identity(doc.variants,packageVersion);
-    requireValue(new TextEncoder().encode(JSON.stringify(doc)).length<=262144,
-      'Definition exceeds 256 KiB. Reduce the number of alternatives or seeds.');
+    requireValue(new TextEncoder().encode(JSON.stringify(doc)).length<=(draft.config.environment.imported?33554432:262144),
+      'Definition exceeds the Workbench size limit. Reduce the number of alternatives or seeds.');
     return doc;
   }
   // Rebuild under the new local reference. Never inherit another operator's draft

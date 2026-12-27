@@ -16,7 +16,7 @@ def _recipe(config, target):
     return build_plan(deepcopy(config), target=target, workers=1)
 
 
-def _bundle(files):
+def _bundle(files, *, imported=False):
     """Accept only flat, unambiguous recipe names across Windows and Linux."""
     if not isinstance(files, dict) or not 1 <= len(files) <= 64:
         raise ValueError("Expected a nonempty deployment recipe.")
@@ -36,7 +36,10 @@ def _bundle(files):
                 raise ValueError("Deployment files must be plain text.")
             payload = content.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
             size += len(payload)
-            if size > 4 * 1024 * 1024:
+            if size > (16 if imported else 4) * 1024 * 1024:
+                if imported:
+                    raise ValueError("Uncompressed recipe exceeds 16 MiB. Use compact named routes "
+                                     "or review a smaller single-junction export.")
                 raise ValueError("Deployment recipe exceeds the 4 MiB preview limit.")
             item = zipfile.ZipInfo(name)
             item.create_system = 3
@@ -58,7 +61,7 @@ def export_plan(data, configs, yaml_texts):
         raise ValueError("Missing validated configuration.")
     config = configs[variant - 1]
     files = _recipe(config, target)
-    payload = _bundle(files)
+    payload = _bundle(files, imported=config["environment"].get("scenario") == "imported")
     label = "baseline" if variant == 1 else f"variant-{variant - 1}"
     return {
         "name": f"junctionrl-{target}-{label}.zip",

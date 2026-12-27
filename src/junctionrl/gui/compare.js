@@ -84,6 +84,10 @@ const Comparison = (() => {
     const cautions=[];
     const environments=runs.map(r=>r.config?.environment||{});
     const differs=values=>unique(values.map(signature)).length>1;
+    if(differs(environments.map(e=>e.imported?.sha256)))
+      blocks.push('Different junction bundles. Select runs with the same reviewed geometry, timing and demand.');
+    if(environments.some(e=>e.imported?.review?.demand.mode==='fixed'))
+      cautions.push('Fixed schedule · repeated traffic. Multiple seeds reuse the supplied departures and do not establish independent traffic draws.');
     if(groups.length<2)blocks.push('Select at least two runs.');
     if(groups.some(g=>!validSeed(g.run.learner?.seed)))blocks.push('A learner seed is unknown.');
     const identities=runs.filter(r=>r.source).map(r=>signature([r.source,r.learner?.seed]));
@@ -275,7 +279,7 @@ const Comparison = (() => {
       'horizon_s','decision_s','metric','unit','learner','reference','reference_value','learner_minus_reference',
       'arrived','inserted','scheduled','status','cautions','source_file','selection_config','reference_source_id','reference_learner_seed','fixed_value','queue_value','finding_scope','routes_sha256','route_check',
       'not_inserted','inserted_without_arrival','teleports','colliding_vehicles','reference_scheduled','reference_inserted','reference_arrived',
-      'requested_policy_kwargs_json','effective_net_arch_json','effective_activation_fn','total_trainable_parameters','training_elapsed_s']];
+      'requested_policy_kwargs_json','effective_net_arch_json','effective_activation_fn','total_trainable_parameters','training_elapsed_s','junction_sha256','junction_demand_mode']];
     for(const k of seed===null?model.seeds:[seed]){
       for(const row of aggregate(model,metric,ref,k)){
         const r=row.group.run,env=r.config?.environment||{};
@@ -294,7 +298,7 @@ const Comparison = (() => {
           JSON.stringify(r.config?.algorithm?.parameters?.policy_kwargs),
           r.network?.net_arch==null?'':JSON.stringify(r.network.net_arch),r.network?.activation_fn,
           r.network?.exact&&Number.isSafeInteger(r.network.total_trainable_parameters)?r.network.total_trainable_parameters:null,
-          Number.isFinite(r.training_elapsed_s)&&r.training_elapsed_s>=0?r.training_elapsed_s:null]);
+          Number.isFinite(r.training_elapsed_s)&&r.training_elapsed_s>=0?r.training_elapsed_s:null,env.imported?.sha256,env.imported?.review?.demand.mode]);
       }
     }
     return rows.map(row=>row.map(quote).join(',')).join('\r\n')+'\r\n';

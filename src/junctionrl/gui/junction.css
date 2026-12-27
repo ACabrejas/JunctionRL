@@ -1,0 +1,62 @@
+/* Import dialog. The frame keeps source, review and save controls in one place. */
+html:has(#junctionImport[open]){overflow:hidden}
+#junctionImport{--ji-gap:clamp(14px,2vw,24px);width:min(1160px,97vw);max-width:100vw;max-height:94dvh;overflow:hidden;padding:0;border:1px solid var(--line);border-radius:15px;box-shadow:0 25px 90px #031b3544;color:var(--ink);background:white;overflow-wrap:anywhere}
+#junctionImport[open]{display:flex;flex-direction:column}
+#junctionImport:not(:has(#junctionDetails:not([hidden]))){width:min(720px,96vw)}
+#junctionImport::backdrop{background:#0d2d44a6}
+#junctionImport :where(h3,h4,p,input,fieldset){margin:0}
+#junctionImport :where(h3,h4){line-height:1.35}
+#junctionImport h2{font-size:clamp(19px,3vw,24px)}
+#junctionImport h3{font-size:18px}
+#junctionImport h4{font-size:16px}
+#junctionImport .ji-step{font-weight:600;color:var(--teal);font-size:14px}
+#junctionImport .ji-line{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+#junctionImport>header,#junctionImport>footer{flex:none;padding:14px var(--ji-gap);border-bottom:1px solid var(--line)}
+#junctionImport>footer{border-bottom:0;border-top:1px solid var(--line);background:#f6fafb}
+#junctionImport #junctionStatus{flex:1 1 12rem;font-size:15px;color:var(--muted)}
+#junctionImport .ji-body{padding:var(--ji-gap);overflow:auto;overscroll-behavior:contain;scroll-padding:12px;min-height:0}
+#junctionImport .ji-content{padding:0;border:0;min-width:0}
+#junctionImport .ji-note{color:var(--muted);font-size:15px}
+#junctionImport :is(#junctionTiming,#junctionStages,#junctionSource)>summary{cursor:pointer;color:var(--teal);font-weight:600;line-height:1.5;padding:7px 0}
+#junctionImport :is(#junctionTiming,#junctionStages,#junctionSource)[open]>summary{margin-bottom:8px}
+#junctionImport #junctionDrop{display:grid;gap:14px;padding:clamp(14px,3vw,30px);justify-items:center;border:2px dashed #87afa9;border-radius:10px;background:#f4fafa;text-align:center;margin-bottom:12px}
+#junctionImport #junctionDrop.ji-over{border-color:var(--teal);background:#d9f2eb}
+#junctionImport .ji-picker{position:relative;display:inline-block;background:white;padding:9px 18px;color:var(--teal);font-weight:600;border:1px solid var(--teal);border-radius:8px;overflow:hidden}
+#junctionImport .ji-picker:hover{background:#e2f5ef}
+#junctionImport .ji-picker:focus-within{outline:3px solid #075ab1;outline-offset:3px}
+#junctionImport .ji-picker input{opacity:0;position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+#junctionImport #junctionSelected>div{margin:12px 0}
+#junctionImport #junctionDetails{padding-top:14px;margin-top:8px;border-top:1px solid var(--line)}
+#junctionImport #junctionSummary{margin:4px 0 18px;color:var(--muted)}
+#junctionImport .ji-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(330px,1fr);gap:var(--ji-gap);align-items:start}
+#junctionImport .ji-layout>*{min-width:0}
+#junctionImport .ji-options{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#junctionImport .ji-options input:not([type=checkbox]){padding:8px 10px;font-weight:400;border:1px solid #b7c9d4;border-radius:7px;width:100%;min-width:0}
+#junctionImport .ji-options input[readonly]{background:#f2f5f8}
+#junctionImport .ji-options input[aria-invalid=true]{border-color:#b4311f}
+#junctionImport .ji-check{display:flex;align-items:flex-start;gap:10px;padding:8px 0;cursor:pointer}
+#junctionImport .ji-check:has(#junctionConfirm){border-radius:7px;background:#eaf6f4;padding:12px;font-weight:600}
+#junctionImport .ji-check input{margin-top:2px;flex:none;width:20px;height:20px;accent-color:var(--teal)}
+#junctionImport .ji-input{display:grid;gap:5px;font-weight:600}
+#junctionImport #junctionDemand{display:grid;gap:8px}
+#junctionImport .ji-options :is(section,details){border-top:1px solid var(--line);padding-top:10px}
+#junctionImport .ji-approach{border:1px solid var(--line);border-radius:8px;padding:6px 12px 12px;min-width:0}
+#junctionImport .ji-approach legend{font-weight:600;padding:0 5px;max-width:100%;overflow-wrap:anywhere}
+#junctionImport .ji-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(7rem,42%);align-items:center;gap:8px;margin-top:8px}
+#junctionImport #junctionError{margin:4px 4px 18px;border-radius:7px;border-left:4px solid #a42f1a;background:#fff3ed;padding:12px 16px;color:#882310}
+#junctionImport #junctionError button{margin-top:10px}
+@media(max-width:840px){
+  #junctionImport .ji-layout{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:540px){
+  #junctionImport[open]{width:100vw;max-height:100dvh;max-width:100vw;border-radius:0}
+  #junctionImport .ji-step{display:none}
+  #junctionImport>header,#junctionImport>footer{padding:10px 12px;gap:8px}
+  #junctionImport>header>div{flex:1}
+  #junctionImport #junctionStatus{order:-1;flex:1 0 100%}
+  #junctionImport .ji-pair{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-height:510px){
+  #junctionImport[open]{display:block;overflow:auto;max-height:98dvh}
+  #junctionImport .ji-body{overflow:visible}
+}

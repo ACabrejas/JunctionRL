@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<net version="1.20" junctionCornerDetail="5" limitTurnSpeed="5.50">
+
+    <location netOffset="0.00,0.00" convBoundary="-105.00,-112.00,121.00,95.00" origBoundary="-105.00,-112.00,121.00,95.00" projParameter="!"/>
+
+    <edge id=":bend.marker-2_0" function="internal">
+        <lane id=":bend.marker-2_0_0" index="0" speed="11.00" length="0.29" shape="70.41,24.45 70.68,24.54"/>
+    </edge>
+    <edge id=":hub.pen-7_0" function="internal">
+        <lane id=":hub.pen-7_0_0" index="0" speed="11.00" length="15.13" shape="6.52,4.17 -7.67,-1.07"/>
+    </edge>
+    <edge id=":hub.pen-7_1" function="internal">
+        <lane id=":hub.pen-7_1_0" index="0" speed="11.00" length="15.18" shape="3.33,-6.99 -0.31,7.75"/>
+    </edge>
+    <edge id=":hub.pen-7_2" function="internal">
+        <lane id=":hub.pen-7_2_0" index="0" speed="11.00" length="15.16" shape="-6.58,-4.08 7.65,1.14"/>
+    </edge>
+    <edge id=":hub.pen-7_3" function="internal">
+        <lane id=":hub.pen-7_3_0" index="0" speed="11.00" length="15.14" shape="-3.41,6.96 0.22,-7.74"/>
+    </edge>
+
+    <edge id="a-mica.in" from="gate.mica" to="hub.pen-7" priority="-1" shape="121.00,44.00 90.00,34.00 0.00,0.00">
+        <lane id="a-mica.in_0" index="0" speed="11.00" length="121.28" shape="120.51,45.52 89.47,35.51 6.52,4.17"/>
+    </edge>
+    <edge id="c-ochre.in" from="gate.ochre" to="hub.pen-7" priority="-1">
+        <lane id="c-ochre.in_0" index="0" speed="11.00" length="90.40" shape="-25.55,94.61 -3.41,6.96"/>
+    </edge>
+    <edge id="fern.out-1" from="hub.pen-7" to="gate.fern" priority="-1">
+        <lane id="fern.out-1_0" index="0" speed="11.00" length="104.09" shape="-7.67,-1.07 -105.54,-36.50"/>
+    </edge>
+    <edge id="mica.out-1" from="hub.pen-7" to="bend.marker-2" priority="-1">
+        <lane id="mica.out-1_0" index="0" speed="11.00" length="66.95" shape="7.65,1.14 70.41,24.45"/>
+    </edge>
+    <edge id="mica.out-tail" from="bend.marker-2" to="gate.mica" priority="-1">
+        <lane id="mica.out-tail_0" index="0" speed="11.00" length="53.93" shape="70.68,24.54 121.53,42.49"/>
+    </edge>
+    <edge id="ochre.out-1" from="hub.pen-7" to="gate.ochre" priority="-1">
+        <lane id="ochre.out-1_0" index="0" speed="11.00" length="90.40" shape="-0.31,7.75 -22.45,95.39"/>
+    </edge>
+    <edge id="q-silt.in" from="gate.silt" to="hub.pen-7" priority="-1">
+        <lane id="q-silt.in_0" index="0" speed="11.00" length="107.63" shape="28.56,-111.63 3.33,-6.99"/>
+    </edge>
+    <edge id="silt.out-1" from="hub.pen-7" to="gate.silt" priority="-1">
+        <lane id="silt.out-1_0" index="0" speed="11.00" length="107.63" shape="0.22,-7.74 25.44,-112.37"/>
+    </edge>
+    <edge id="z-fern.in" from="gate.fern" to="hub.pen-7" priority="-1">
+        <lane id="z-fern.in_0" index="0" speed="11.00" length="104.09" shape="-104.46,-39.50 -6.58,-4.08"/>
+    </edge>
+
+    <tlLogic id="hub.pen-7" type="static" programID="fixture" offset="0">
+        <phase duration="14" state="rGrG"/>
+        <phase duration="3" state="ryry"/>
+        <phase duration="2" state="rrrr"/>
+        <phase duration="17" state="GrGr"/>
+        <phase duration="3" state="yryr"/>
+        <phase duration="2" state="rrrr"/>
+    </tlLogic>
+
+    <junction id="bend.marker-2" type="priority" x="70.00" y="26.00" incLanes="mica.out-1_0" intLanes=":bend.marker-2_0_0" shape="70.15,26.05 71.21,23.03 70.97,22.95 69.85,25.95">
+        <request index="0" response="0" foes="0" cont="0"/>
+    </junction>
+    <junction id="gate.fern" type="dead_end" x="-105.00" y="-38.00" incLanes="fern.out-1_0" intLanes="" shape="-105.00,-38.00 -106.09,-34.99 -105.00,-38.00"/>
+    <junction id="gate.mica" type="dead_end" x="121.00" y="44.00" incLanes="mica.out-tail_0" intLanes="" shape="121.00,44.00 120.02,47.05 122.07,40.98"/>
+    <junction id="gate.ochre" type="dead_end" x="-24.00" y="95.00" incLanes="ochre.out-1_0" intLanes="" shape="-24.00,95.00 -20.90,95.78 -24.00,95.00"/>
+    <junction id="gate.silt" type="dead_end" x="27.00" y="-112.00" incLanes="silt.out-1_0" intLanes="" shape="27.00,-112.00 23.89,-112.75 27.00,-112.00"/>
+    <junction id="hub.pen-7" type="traffic_light" x="0.00" y="0.00" incLanes="a-mica.in_0 q-silt.in_0 z-fern.in_0 c-ochre.in_0" intLanes=":hub.pen-7_0_0 :hub.pen-7_1_0 :hub.pen-7_2_0 :hub.pen-7_3_0" shape="5.97,5.67 8.21,-0.36 5.87,-1.79 5.16,-2.75 4.76,-3.87 4.67,-5.16 4.89,-6.61 -1.34,-8.11 -2.27,-6.11 -2.98,-5.54 -3.84,-5.26 -4.86,-5.28 -6.03,-5.59 -8.21,0.43 -5.90,1.82 -5.20,2.76 -4.81,3.87 -4.73,5.14 -4.96,6.57 1.24,8.14 2.20,6.14 2.91,5.58 3.78,5.32 4.80,5.35">
+        <request index="0" response="1010" foes="1010" cont="0"/>
+        <request index="1" response="0000" foes="0101" cont="0"/>
+        <request index="2" response="1010" foes="1010" cont="0"/>
+        <request index="3" response="0000" foes="0101" cont="0"/>
+    </junction>
+
+    <connection from="a-mica.in" to="fern.out-1" fromLane="0" toLane="0" via=":hub.pen-7_0_0" tl="hub.pen-7" linkIndex="0" dir="s" state="o"/>
+    <connection from="c-ochre.in" to="silt.out-1" fromLane="0" toLane="0" via=":hub.pen-7_3_0" tl="hub.pen-7" linkIndex="3" dir="s" state="O"/>
+    <connection from="mica.out-1" to="mica.out-tail" fromLane="0" toLane="0" via=":bend.marker-2_0_0" dir="s" state="M"/>
+    <connection from="q-silt.in" to="ochre.out-1" fromLane="0" toLane="0" via=":hub.pen-7_1_0" tl="hub.pen-7" linkIndex="1" dir="s" state="O"/>
+    <connection from="z-fern.in" to="mica.out-1" fromLane="0" toLane="0" via=":hub.pen-7_2_0" tl="hub.pen-7" linkIndex="2" dir="s" state="o"/>
+
+    <connection from=":bend.marker-2_0" to="mica.out-tail" fromLane="0" toLane="0" dir="s" state="M"/>
+    <connection from=":hub.pen-7_0" to="fern.out-1" fromLane="0" toLane="0" dir="s" state="M"/>
+    <connection from=":hub.pen-7_1" to="ochre.out-1" fromLane="0" toLane="0" dir="s" state="M"/>
+    <connection from=":hub.pen-7_2" to="mica.out-1" fromLane="0" toLane="0" dir="s" state="M"/>
+    <connection from=":hub.pen-7_3" to="silt.out-1" fromLane="0" toLane="0" dir="s" state="M"/>
+
+</net>

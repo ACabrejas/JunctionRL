@@ -39,6 +39,26 @@ if not expected.samefile(find_spec("junctionrl").origin):
 ` + script;
 }
 
+// This fixture only substitutes the external SUMO process. Keep real parsing,
+// hash checks, input validation, persistence and fresh-workspace reads.
+const junctionCheck = String.raw`
+import sys
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from junctionrl import import_sumo
+
+def simulated_check(bundle):
+    print("SIMULATED_CHECK " + bundle["sha256"], file=sys.stderr, flush=True)
+    with TemporaryDirectory() as folder:
+        routes = Path(folder) / "input.rou.xml"
+        due = import_sumo.write_routes(routes, bundle, 42, 30)
+        return dict(ok=True, seconds=30, vehicles=due, seed=42,
+                    routes_sha256=sha256(routes.read_bytes()).hexdigest())
+
+import_sumo.check_import = simulated_check
+`;
+
 const serverScript = String.raw`
 import sys
 
@@ -70,11 +90,11 @@ local_storage.check_run_headroom = lambda *args, **kwargs: None
 main(["--no-browser", "--workspace", sys.argv[1]])
 `;
 
-async function startWorkbench(t, {width = 1280, height = 900, deviceScaleFactor = 1, nativeZoom = false} = {}) {
+async function startWorkbench(t, {width = 1280, height = 900, deviceScaleFactor = 1, nativeZoom = false, junction = false} = {}) {
   const workspace = await mkdtemp(path.join(os.tmpdir(), 'junctionrl-journey-'));
   const env = pythonEnv();
   const { chromium } = require('playwright');
-  const server = spawn(env.PYTHON || 'python', ['-B', '-c', fixtureScript(serverScript), workspace], {
+  const server = spawn(env.PYTHON || 'python', ['-B', '-c', fixtureScript((junction ? junctionCheck : '') + serverScript), workspace], {
     cwd: workspace, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const closed = once(server, 'close');
@@ -146,6 +166,11 @@ async function startWorkbench(t, {width = 1280, height = 900, deviceScaleFactor 
   });
   t.after(()=>t.diagnostic(JSON.stringify({version,started,viewport:nativeZoom?'native':{width,height},attempts})));
   const safePosts = new Set(['/network-preview', '/validate', '/validation-page', '/study/preview', '/drafts', '/prepare']);
+  if (junction) {
+    safePosts.add('/junction/controls');
+    safePosts.add('/junction/review');
+    safePosts.add('/junction/save');
+  }
   let simulateSubmitFailure = false;
   await context.route('**/*', route => {
     const request = route.request();
@@ -180,6 +205,7 @@ async function startWorkbench(t, {width = 1280, height = 900, deviceScaleFactor 
     }), []);
   }
   return { context, page, url, prepares, submissions, assertNoExecution,
+    junctionChecks: () => [...serverLog.matchAll(/SIMULATED_CHECK ([a-f0-9]{64})/g)].map(m=>m[1]),
     allowSimulatedSubmitFailure: () => { simulateSubmitFailure = true; } };
 }
 

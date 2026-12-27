@@ -11,7 +11,7 @@ from .adapter import capabilities, validate_config
 def resolve_draft(configs, policy=None):
     """Resolve matched schedules before constructing explicit study identities."""
     from ..experiments.seeds import resolve_seeds
-    from .draft_store import MAX_BYTES
+    from .draft_store import MAX_BYTES, MAX_STUDY_BYTES
 
     limit = ("The expanded study exceeds the 256 KiB Workbench request limit. "
              "Use fewer variants or run this schedule with the CLI.")
@@ -23,8 +23,9 @@ def resolve_draft(configs, policy=None):
         if any(type(n) is int and n * 2 * len(configs) > MAX_BYTES for n in counts):
             raise ValueError(limit)
     resolved = resolve_seeds(configs, policy)
-    if len(canonical({"configs": resolved}).encode()) > MAX_BYTES:
-        raise ValueError(limit)
+    imported = any(c["environment"].get("imported") for c in resolved)
+    if len(canonical({"configs": resolved}).encode()) > (MAX_STUDY_BYTES if imported else MAX_BYTES):
+        raise ValueError("Imported study exceeds 32 MiB. Reduce the number of variants." if imported else limit)
     return resolved
 
 
@@ -55,8 +56,12 @@ def observation_review(config):
         from junctionrl.junctions import JUNCTIONS
         from .adapter import approach_lanes
 
-        lanes = approach_lanes(JUNCTIONS[config["environment"]["scenario"]])
-        controls["profile"] = observation_controls(profile, sum(arm["count"] for arm in lanes))
+        env = config["environment"]
+        if env["scenario"] == "imported":
+            count = len(env["imported"]["review"]["lanes"])
+        else:
+            count = sum(arm["count"] for arm in approach_lanes(JUNCTIONS[env["scenario"]]))
+        controls["profile"] = observation_controls(profile, count)
     return controls
 
 
@@ -126,6 +131,8 @@ def validated(doc):
         text = yaml.safe_dump(check["config"], sort_keys=False, allow_unicode=True)
         if yaml.safe_load(text) != check["config"]:
             raise ValueError("YAML round trip changed the configuration.")
+        if configs and cfg["environment"].get("imported") != configs[0]["environment"].get("imported"):
+            raise ValueError("Keep the same reviewed junction across variants. Use separate studies for other revisions.")
         configs.append(check["config"])
         texts.append(text)
     content = dict(format=doc["format"], version=1, packageVersion=version, configs=configs)

@@ -9,6 +9,8 @@ from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 MAX_BYTES = 256 * 1024
+MAX_DRAFT_BYTES = 8 * 1024 * 1024
+MAX_STUDY_BYTES = 32 * 1024 * 1024
 
 
 class Conflict(ValueError):
@@ -19,7 +21,7 @@ def read_entries(folder: Path, source: str | None):
     entries, skipped = [], 0
     for path in folder.glob("*.json"):
         try:
-            if path.is_symlink() or path.stat().st_size > MAX_BYTES:
+            if path.is_symlink() or path.stat().st_size > MAX_DRAFT_BYTES:
                 raise ValueError
             item = json.loads(path.read_text(encoding="utf-8"))
             json.dumps(item, allow_nan=False)
@@ -57,7 +59,7 @@ def _locked(folder, key):
 def pinned(folder, key, token):
     """Exclude competing saves during the final review or launch check."""
     with _locked(folder, key) as path:
-        if not path.is_file() or path.stat().st_size > MAX_BYTES:
+        if not path.is_file() or path.stat().st_size > MAX_DRAFT_BYTES:
             raise Conflict("Saved draft unavailable.")
         item = json.loads(path.read_text(encoding="utf-8"))
         if not token or item.get("token") != token or item["draft"]["id"] != key:
@@ -81,9 +83,10 @@ def save_entry(folder: Path, request):
             raise Conflict("A newer save exists. Duplicate this draft to preserve both versions.")
         item = {"draft": draft, "token": uuid4().hex, "origin": request.get("origin"),
                 "savedAt": datetime.now(timezone.utc).isoformat()}
-        serialized = json.dumps(item, allow_nan=False).encode()
-        if len(serialized) > MAX_BYTES:
-            raise ValueError("Draft exceeds 256 KiB")
+        serialized = json.dumps(item, allow_nan=False, ensure_ascii=False).encode()
+        imported = draft["config"].get("environment", {}).get("scenario") == "imported"
+        if len(serialized) > (MAX_DRAFT_BYTES if imported else MAX_BYTES):
+            raise ValueError("Imported draft exceeds 8 MiB" if imported else "Draft exceeds 256 KiB")
         with NamedTemporaryFile(dir=folder, delete=False) as handle:
             temp = Path(handle.name)
             handle.write(serialized)

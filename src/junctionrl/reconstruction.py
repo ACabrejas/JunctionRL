@@ -39,6 +39,9 @@ class ReplayConfig:
             raise ValueError(f"Provide an integer seed from 0 through {MAX_SEED}.")
         if type(self.duration_s) is not int or self.duration_s < 1:
             raise ValueError("Provide a positive integer duration in seconds.")
+        if self.scenario == "imported":
+            raise ValueError("Exact replay is not supported for imported SUMO junctions; "
+                             "it requires a built-in generated junction layout.")
         if self.scenario not in JUNCTIONS:
             raise ValueError("Replay requires a generated junction layout")
         if type(self.decision_s) is not int or self.decision_s < 1:
@@ -262,6 +265,8 @@ def qualify_recording(dataset, episode_id: str) -> Episode:
 
     data = dataset if isinstance(dataset, Dataset) else Dataset(dataset)
     metadata = data.metadata
+    if metadata.get("scenario") == "imported" or "imported" in metadata:
+        raise ValueError("Exact replay is not supported for imported SUMO junction recordings.")
     if "observation_profile" in metadata or "reward_combination" in metadata:
         raise ValueError("Exact replay does not support observation profiles or weighted rewards.")
     default_timing = asdict(JUNCTION_STAGE_TIMING)

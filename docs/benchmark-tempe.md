@@ -1,6 +1,6 @@
 # Compare controllers on Sim2Signal Tempe i744
 
-Use the `tempe_i744` preset in JunctionRL 0.6.5 to compare a saved policy and five reference controllers on the same scheduled traffic. The preset also pairs the policy and the queue-based references with a repeatable loss of one queue observation.
+Use the `tempe_i744` preset in JunctionRL 0.6.6 to compare a saved policy and five reference controllers on the same scheduled traffic. The preset also pairs the policy and the queue-based references with a repeatable loss of one queue observation.
 
 ## Run the editable preset
 
@@ -8,7 +8,7 @@ The Workbench and the terminal use the same starting configuration. Choose one r
 
 ### In the Workbench
 
-Install the [training tools](install.md) with `python -m pip install "junctionrl[gui,experiment]==0.6.5" "matplotlib>=3.8,<4"`. Run `junctionrl-gui --workspace tempe-workspace`. A GUI-only installation supports design and review.
+Install the [training tools](install.md) with `python -m pip install "junctionrl[gui,experiment]==0.6.6" "matplotlib>=3.8,<4"`. Run `junctionrl-gui --workspace tempe-workspace`. A GUI-only installation supports design and review.
 
 1. Choose **Home → Tempe i744**. In **Scenario**, inspect the four stages, 17 incoming lanes and one-second requests. Keep 300 seconds for the short exercise.
 2. Open **Study → Evaluation**. Under **Held-out evaluation**, inspect the reference controllers and keep **Detector dropout** enabled. Check lane `118_744_0`, fault seed 1041, window 90–240 s and duration 60 s.
@@ -22,7 +22,7 @@ If a download is unavailable, check that reporting finished, Matplotlib was inst
 Activate a fresh Python environment. Use the [installation guide](install.md) if you need to select a SUMO backend or check your environment.
 
 ```sh
-python -m pip install "junctionrl[experiment]==0.6.5" "matplotlib>=3.8,<4"
+python -m pip install "junctionrl[experiment]==0.6.6" "matplotlib>=3.8,<4"
 junctionrl preset tempe_i744 --output tempe.yaml
 junctionrl check-config --config tempe.yaml --preview
 junctionrl train --config tempe.yaml --run runs/tempe

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "junctionrl"
-version = "0.6.5"
+version = "0.6.6"
 description = "Reproducible traffic signal control experiments with SUMO"
 readme = "docs/install.md"
 requires-python = ">=3.10"
@@ -17,24 +17,25 @@ Documentation = "https://acabrejas.github.io/JunctionRL/"
 Repository = "https://github.com/ACabrejas/JunctionRL"
 
 [project.optional-dependencies]
-gui = ["PyYAML>=6,<7"]
-deploy = ["PyYAML>=6,<7"]
+gui = ["PyYAML>=6,<7", "sumolib==1.29.0"]
+deploy = ["PyYAML>=6,<7", "sumolib==1.29.0"]
 sumo = [
     "eclipse-sumo==1.29.0",
     # The Linux executable links against version-specific libraries in sumo-data.
     "sumo-data==1.29.0",
     "traci==1.29.0",
+    "sumolib==1.29.0",
     "libsumo==1.29.0; sys_platform == 'win32'",
 ]
-gymnasium = ["junctionrl[sumo]==0.6.5", "gymnasium>=1.2,<2", "numpy>=1.22"]
-sb3 = ["junctionrl[gymnasium]==0.6.5", "stable-baselines3>=2.7,<3"]
-experiment = ["junctionrl[sb3]==0.6.5", "PyYAML>=6,<7", "tensorboard>=2.16,<3", "psutil>=5.9"]
-advanced = ["junctionrl[experiment]==0.6.5", "sb3-contrib>=2.7,<3"]
+gymnasium = ["junctionrl[sumo]==0.6.6", "gymnasium>=1.2,<2", "numpy>=1.22"]
+sb3 = ["junctionrl[gymnasium]==0.6.6", "stable-baselines3>=2.7,<3"]
+experiment = ["junctionrl[sb3]==0.6.6", "PyYAML>=6,<7", "tensorboard>=2.16,<3", "psutil>=5.9"]
+advanced = ["junctionrl[experiment]==0.6.6", "sb3-contrib>=2.7,<3"]
 batch = ["torch>=2.6,<3"]
-films = ["junctionrl[gymnasium]==0.6.5", "pillow>=10", "imageio-ffmpeg>=0.5,<1"]
+films = ["junctionrl[gymnasium]==0.6.6", "pillow>=10", "imageio-ffmpeg>=0.5,<1"]
 vissim = ["gymnasium>=1.2,<2", "numpy>=1.22", "pywin32>=306; sys_platform == 'win32'"]
 uxsim = ["uxsim==1.16.0"]
-notebook = ["junctionrl[gymnasium]==0.6.5", "jupyterlab>=4,<5", "matplotlib>=3.8,<4"]
+notebook = ["junctionrl[gymnasium]==0.6.6", "jupyterlab>=4,<5", "matplotlib>=3.8,<4"]
 docs = ["mkdocs>=1.6,<2"]
 print = ["markdown-it-py>=3,<5", "PyYAML>=6,<7", "typst>=0.15,<0.16", "pymupdf>=1.25,<3"]
 test = ["pytest>=8"]

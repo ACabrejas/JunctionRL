@@ -1,5 +1,7 @@
 # Reconstruct and branch a SUMO junction
 
+This workflow excludes [imported SUMO junctions](junctions.md#study-settings-and-limitations). Saving a network and its departure schedule preserves the study inputs but does not provide a verified replay of a recorded episode.
+
 Offline analysis in [the previous chapter](offline.md) can rescore a recorded trajectory under a new reward equation, yet it can never show how queues would have evolved under a different signal choice. Testing a counterfactual action requires restoring the simulation immediately before a decision and advancing forward again. This chapter verifies deterministic action replay across the five generated junctions within the supported Windows configuration, contrasts replay against SUMO's native state-save commands, shows how to estimate prefix replay cost and exports counterfactual branches with lineage metadata that preserves split isolation.
 
 ## Run the reconstruction benchmark

@@ -18,6 +18,18 @@ METRICS = (
 )
 
 
+def junction_summary(environment):
+    """Compact provenance for an already validated import, in observation and action order."""
+    if environment.get("scenario") != "imported":
+        return None
+    bundle = environment["imported"]
+    review = bundle["review"]
+    mode = review["demand"]["mode"]
+    return dict(name=bundle["name"], sha256=bundle["sha256"], demandMode=mode,
+                repeatedTraffic=mode == "fixed", tls=review["tls"], program=review["program"],
+                lanes=review["lanes"], sourcePhases=[review["stages"][i]["phase"] for i in review["stage_indices"]])
+
+
 def network_summary(config):
     """Describe the saved configuration without opening a model or executing policy code."""
     from .architecture import architecture_settings
@@ -112,6 +124,9 @@ def validate_contrasts(evaluation, report):
 def validate_summary(config, evaluation, output):
     """Recompute the claims readers use, including after moving a run."""
     verified = validate_measurements(config, "evaluation", evaluation)
+    if json.dumps(output.get("importedJunction"), sort_keys=True) != json.dumps(
+            junction_summary(config["environment"]), sort_keys=True):
+        raise ValueError("Reported junction identity or movement order differs from the run definition.")
     pairs = evaluation["pairs"]
     learners = config["training"]["policy_seeds"]
     if (output["environment"] != config["environment"] or output["algorithm"] != config["algorithm"]["name"]
@@ -212,6 +227,8 @@ def report(run):
             "policies": summaries,
             "raw_measurements": source.name,
         }
+        if "importedJunction" in policies[0]:
+            output["importedJunction"] = policies[0]["importedJunction"]
         if "evaluation_protocol" in evaluation:
             output["evaluation_protocol"] = evaluation["evaluation_protocol"]
         if contrasts := dropout_by_draw(pairs):
@@ -235,15 +252,22 @@ def report(run):
 
 def _summary(run, config, policies, output, comparison=()):
     files = list(comparison)
+    junction = output.get("importedJunction")
+    fixed = junction and junction["repeatedTraffic"]
+    repeats = "evaluations on the supplied schedule" if fixed else "matched traffic draws"
     lines = [f"# {config['algorithm']['name']} on {config['environment']['scenario']}", "",
              "[Interactive report](report.html) · [Paired data](report.csv) · [Configuration](manifest.json)",
-             "", f"{len(policies)} learner seeds and {len(output['evaluation_traffic_seeds'])} matched traffic draws per learner.",
+             "", f"{len(policies)} learner seeds and {len(output['evaluation_traffic_seeds'])} {repeats} per learner.",
+             (f"SUMO bundle `{junction['sha256']}`. Source phases in action order: "
+              f"{', '.join(map(str, junction['sourcePhases']))}." if junction else ""),
              ("Each comparison uses identical SUMO route files." if output["routes_verified"]
               else "Scheduled counts match. Route identity is unverified for this run."),
              "Differences subtract the reference from the learner. Vehicles that never enter contribute "
              "no in-network loss. A lower loss can accompany fewer admissions or arrivals.",
-             "Each learner saw the same evaluation draws. Repeated draws measure traffic variability "
-             "within a learner. Independent training seeds measure variation between learners.",
+             ("Training, validation and evaluation repeat the same supplied departures. Changing seeds "
+              "cannot establish generalisation to unseen demand." if fixed else
+              "Each learner saw the same evaluation draws. Repeated draws measure traffic variability "
+              "within a learner. Independent training seeds measure variation between learners."),
              "## Network from the saved configuration", output["network"]["summary_text"],
              "## Service at the episode boundary"]
     table = ["| Traffic seed | Controller | Scheduled | Entered | Arrived | Never entered | Entered without arrival | Mean queue (vehicles) | In-network loss (vehicle-seconds) |",
@@ -288,7 +312,7 @@ def _summary(run, config, policies, output, comparison=()):
             lines.append(f"{progress}. Scheduled validation covered {len(episodes)} of {history['retained']} "
                          f"retained checkpoints with [{history['scores']} {unit}]({history['source']}) "
                          f"after training {positions} {', '.join(map(str, episodes))}. "
-                         "Supplemental scores are separate. Held-out evaluation used the final checkpoint.")
+                         "Supplemental scores are separate. Evaluation used the final checkpoint.")
             if len(episodes) == 1:
                 lines.append("A single checkpoint cannot show a trend.")
         else:

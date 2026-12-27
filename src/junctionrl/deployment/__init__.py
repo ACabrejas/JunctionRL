@@ -6,6 +6,7 @@ from hashlib import sha256
 from importlib.metadata import version
 import json
 from pathlib import Path
+import re
 
 from ..experiments.algorithms import REGISTRY
 from ..experiments.config import demand_profile, normalize, scenario_kind
@@ -54,6 +55,8 @@ def _check_collector(settings):
     from ..pedestrians import validate_rate
     from ..online_rewards import validate_online_reward
 
+    if settings["scenario"] == "imported" or "imported" in settings:
+        raise ValueError("Use a training configuration for an imported junction, not a collection task.")
     scenario_kind(settings["scenario"])
     shares(settings.get("composition", "cars"))
     pedestrians = validate_rate(settings.get("pedestrians", 0))
@@ -98,6 +101,42 @@ def _resolve(config):
     return filename, payload, resolved, extra
 
 
+def _check_source_metadata(bundle):
+    # NetEdit may leave workstation paths in comments even in a standalone network.
+    # Never silently redact an approved source and change its identity.
+    path = re.compile(r"""(?:^|[\s"'=(])(?:[a-z]:[\\/]|\\\\|/(?![\s>])|~/|\.\.[\\/]|file:|(?:https?|gs|s3)://)""",
+                      re.IGNORECASE)
+    if path.search(bundle["name"]):
+        raise ValueError("Use a shareable junction name without paths or URLs and review the import again.")
+    for key in ("netXml", "routesXml"):
+        for comment in re.finditer(r"<!--(.*?)-->", bundle[key] or "", re.DOTALL):
+            if path.search(comment[1]):
+                raise ValueError(f"Check {key} comments for paths or URLs. Import and review a shareable copy.")
+
+
+def _imported_bundle(resolved):
+    """Find the single source covered by transfer consent, including sweep training tasks."""
+    configs = (resolved,)
+    if "tasks" in resolved:
+        configs = (task["config"] for task in resolved["tasks"] if task["kind"] == "train")
+    selected = None
+    for config in configs:
+        env = config["environment"]
+        if "imported" not in env and env.get("scenario") != "imported":
+            continue
+        if env.get("scenario") != "imported" or env.get("kind") != "junction" or not isinstance(
+            env.get("imported"), dict
+        ):
+            raise ValueError("Provide one complete imported junction bundle in the training environment.")
+        bundle = env["imported"]
+        if selected is not None and selected != bundle:
+            raise ValueError("Export distinct imported junctions separately to review each transfer.")
+        selected = bundle
+    if selected is not None:
+        _check_source_metadata(selected)
+    return selected
+
+
 def build_plan(config, *, target, workers=1, estimated_wall_seconds=None, estimated_output_bytes=None,
                minimum_free_bytes=DEFAULT_MINIMUM_FREE_BYTES, wall_time_limit_seconds=WALL_TIME_LIMIT_SECONDS):
     """Return flat filenames and UTF-8 text without writing files or running a job."""
@@ -123,6 +162,15 @@ def build_plan(config, *, target, workers=1, estimated_wall_seconds=None, estima
             elif workers != 1:
                 raise ValueError("Use one worker for explicit training. Use a sweep for parallel tasks.")
             recipe["network"] = network_preview(resolved)
+        bundle = _imported_bundle(resolved)
+        if bundle is not None:
+            recipe["import_sha256"] = bundle["sha256"]
+            warnings = resources["warnings"]
+            warnings.append("This plan includes original junction XML. Review source privacy and authorise "
+                            "transfer separately. Include the worker SUMO compatibility check in wall time.")
+            if bundle["review"]["demand"]["mode"] == "fixed":
+                warnings.append("Fixed routes repeat the same schedule across traffic seeds and splits. "
+                                "They do not provide independent traffic draws.")
         plan = _json(recipe)
     except (AttributeError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         raise ValueError(f"Invalid deployment configuration: {exc}") from exc

@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+
+
+<net version="1.20" junctionCornerDetail="5" limitTurnSpeed="5.50">
+
+    <location netOffset="115.00,8.00" convBoundary="0.00,0.00,235.00,127.00" origBoundary="-115.00,-8.00,120.00,119.00" projParameter="!"/>
+
+    <edge id=":spire:hub_0" function="internal">
+        <lane id=":spire:hub_0_0" index="0" allow="passenger" speed="7.75" length="10.62" shape="115.00,16.45 114.09,13.39 112.69,11.15 110.81,9.74 108.45,9.15"/>
+    </edge>
+    <edge id=":spire:hub_1" function="internal">
+        <lane id=":spire:hub_1_0" index="0" allow="passenger" speed="7.58" length="15.44" shape="115.00,16.45 114.79,12.03 116.12,9.02 118.99,7.42 123.42,7.23"/>
+    </edge>
+    <edge id=":spire:hub_2" function="internal">
+        <lane id=":spire:hub_2_0" index="0" allow="passenger" speed="5.97" length="9.09" shape="123.10,10.42 120.49,10.53 118.80,11.47 118.02,13.24 118.15,15.84"/>
+    </edge>
+    <edge id=":spire:hub_3" function="internal">
+        <lane id=":spire:hub_3_0" index="0" allow="passenger" speed="9.00" length="14.71" shape="123.10,10.42 108.45,9.15"/>
+    </edge>
+    <edge id=":spire:hub_4" function="internal">
+        <lane id=":spire:hub_4_0" index="0" allow="passenger" speed="9.00" length="14.80" shape="108.67,5.96 123.42,7.23"/>
+    </edge>
+    <edge id=":spire:hub_5" function="internal">
+        <lane id=":spire:hub_5_0" index="0" allow="passenger" speed="9.00" length="3.83" shape="108.67,5.96 112.14,6.77 112.35,6.92"/>
+    </edge>
+    <edge id=":spire:hub_6" function="internal">
+        <lane id=":spire:hub_6_0" index="0" allow="passenger" speed="9.00" length="11.02" shape="112.35,6.92 114.87,8.69 116.88,11.72 118.15,15.84"/>
+    </edge>
+
+    <edge id="birch+in" from="birch+tip" to="spire:hub" priority="-1">
+        <lane id="birch+in_0" index="0" allow="passenger" speed="9.00" length="108.82" shape="0.11,-1.60 108.67,5.96"/>
+    </edge>
+    <edge id="birch+out" from="spire:hub" to="birch+tip" priority="-1">
+        <lane id="birch+out_0" index="0" allow="passenger" speed="9.00" length="108.82" shape="108.45,9.15 -0.11,1.60"/>
+    </edge>
+    <edge id="ceramic-in" from="ceramic-tip" to="spire:hub" priority="-1">
+        <lane id="ceramic-in_0" index="0" allow="passenger" speed="9.00" length="112.30" shape="234.84,21.59 123.10,10.42"/>
+    </edge>
+    <edge id="ceramic-out" from="spire:hub" to="ceramic-tip" priority="-1">
+        <lane id="ceramic-out_0" index="0" allow="passenger" speed="9.00" length="112.30" shape="123.42,7.23 235.16,18.41"/>
+    </edge>
+    <edge id="quartz.in" from="quartz.tip" to="spire:hub" priority="-1">
+        <lane id="quartz.in_0" index="0" allow="passenger" speed="9.00" length="112.91" shape="136.43,127.30 115.00,16.45"/>
+    </edge>
+    <edge id="quartz.out" from="spire:hub" to="quartz.tip" priority="-1">
+        <lane id="quartz.out_0" index="0" allow="passenger" speed="9.00" length="112.91" shape="118.15,15.84 139.57,126.70"/>
+    </edge>
+
+    <tlLogic id="spire:hub" type="static" programID="protected-3" offset="0">
+        <phase duration="11" state="GGrrrr"/>
+        <phase duration="3" state="yyrrrr"/>
+        <phase duration="2" state="rrrrrr"/>
+        <phase duration="13" state="rrGGrr"/>
+        <phase duration="3" state="rryyrr"/>
+        <phase duration="2" state="rrrrrr"/>
+        <phase duration="17" state="rrrrGG"/>
+        <phase duration="3" state="rrrryy"/>
+        <phase duration="2" state="rrrrrr"/>
+    </tlLogic>
+
+    <junction id="birch+tip" type="dead_end" x="0.00" y="0.00" incLanes="birch+out_0" intLanes="" shape="-0.00,0.00 -0.22,3.19 -0.00,0.00"/>
+    <junction id="ceramic-tip" type="dead_end" x="235.00" y="20.00" incLanes="ceramic-out_0" intLanes="" shape="235.00,20.00 235.32,16.82 235.00,20.00"/>
+    <junction id="quartz.tip" type="dead_end" x="138.00" y="127.00" incLanes="quartz.out_0" intLanes="" shape="138.00,127.00 141.14,126.39 138.00,127.00"/>
+    <junction id="spire:hub" type="traffic_light" x="115.00" y="8.00" incLanes="quartz.in_0 ceramic-in_0 birch+in_0" intLanes=":spire:hub_0_0 :spire:hub_1_0 :spire:hub_2_0 :spire:hub_3_0 :spire:hub_4_0 :spire:hub_6_0" shape="113.43,16.75 119.72,15.54 119.74,13.40 120.14,12.69 120.81,12.22 121.74,12.00 122.94,12.01 123.57,5.64 108.78,4.36 108.33,10.74 110.67,11.54 111.60,12.39 112.37,13.54 112.98,14.99">
+        <request index="0" response="001000" foes="001000" cont="0"/>
+        <request index="1" response="111000" foes="111000" cont="0"/>
+        <request index="2" response="000000" foes="100000" cont="0"/>
+        <request index="3" response="000000" foes="100011" cont="0"/>
+        <request index="4" response="000000" foes="000010" cont="0"/>
+        <request index="5" response="001100" foes="001110" cont="1"/>
+    </junction>
+
+    <junction id=":spire:hub_6_0" type="internal" x="112.35" y="6.92" incLanes=":spire:hub_5_0 ceramic-in_0" intLanes=":spire:hub_1_0 :spire:hub_2_0 :spire:hub_3_0"/>
+
+    <connection from="birch+in" to="ceramic-out" fromLane="0" toLane="0" via=":spire:hub_4_0" tl="spire:hub" linkIndex="4" dir="s" state="O"/>
+    <connection from="birch+in" to="quartz.out" fromLane="0" toLane="0" via=":spire:hub_5_0" tl="spire:hub" linkIndex="5" dir="l" state="o"/>
+    <connection from="ceramic-in" to="quartz.out" fromLane="0" toLane="0" via=":spire:hub_2_0" tl="spire:hub" linkIndex="2" dir="r" state="O"/>
+    <connection from="ceramic-in" to="birch+out" fromLane="0" toLane="0" via=":spire:hub_3_0" tl="spire:hub" linkIndex="3" dir="s" state="O"/>
+    <connection from="quartz.in" to="birch+out" fromLane="0" toLane="0" via=":spire:hub_0_0" tl="spire:hub" linkIndex="0" dir="r" state="o"/>
+    <connection from="quartz.in" to="ceramic-out" fromLane="0" toLane="0" via=":spire:hub_1_0" tl="spire:hub" linkIndex="1" dir="l" state="o"/>
+
+    <connection from=":spire:hub_0" to="birch+out" fromLane="0" toLane="0" dir="r" state="M"/>
+    <connection from=":spire:hub_1" to="ceramic-out" fromLane="0" toLane="0" dir="l" state="M"/>
+    <connection from=":spire:hub_2" to="quartz.out" fromLane="0" toLane="0" dir="r" state="M"/>
+    <connection from=":spire:hub_3" to="birch+out" fromLane="0" toLane="0" dir="s" state="M"/>
+    <connection from=":spire:hub_4" to="ceramic-out" fromLane="0" toLane="0" dir="s" state="M"/>
+    <connection from=":spire:hub_5" to="quartz.out" fromLane="0" toLane="0" via=":spire:hub_6_0" dir="l" state="m"/>
+    <connection from=":spire:hub_6" to="quartz.out" fromLane="0" toLane="0" dir="l" state="M"/>
+
+</net>

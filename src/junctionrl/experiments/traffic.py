@@ -15,7 +15,9 @@ def _settings(config):
         "scenario": config["scenario"],
         "duration": config["duration_s"],
     }
-    if config["scenario"] != TEMPE_SCENARIO:
+    if config["scenario"] == "imported":
+        settings["imported"] = config["imported"]
+    elif config["scenario"] != TEMPE_SCENARIO:
         settings["demand"] = demand_profile(config["demand"])
     return settings
 
@@ -66,17 +68,22 @@ def _base_environment(config, *, evaluation_reference=None, dropout=None):
     else:
         settings["reward_fn"] = {"queue_sum": queue_sum, "queue_squared": queue_squared}[config["reward"]]
         if kind == "junction":
-            settings.update(stage_indices=config.get("stage_indices"), decision_s=config.get("decision_s", 3))
-            if evaluation_reference is not None:
-                settings["evaluation_reference"] = evaluation_reference
-            if dropout is not None:
-                settings["detector_dropout"] = dropout
-            if "signal_timing" in config:
-                from .config import junction_timing
+            settings["decision_s"] = config.get("decision_s", 3)
+            if config["scenario"] == "imported":
+                if evaluation_reference is not None or dropout is not None:
+                    raise ValueError("Imported junctions support only fixed and queue baselines without dropout.")
+            else:
+                settings["stage_indices"] = config.get("stage_indices")
+                if evaluation_reference is not None:
+                    settings["evaluation_reference"] = evaluation_reference
+                if dropout is not None:
+                    settings["detector_dropout"] = dropout
+                if "signal_timing" in config:
+                    from .config import junction_timing
 
-                settings["timing"] = junction_timing(config)
-            if "fixed_green_s" in config:
-                settings["fixed_green_s"] = config["fixed_green_s"]
+                    settings["timing"] = junction_timing(config)
+                if "fixed_green_s" in config:
+                    settings["fixed_green_s"] = config["fixed_green_s"]
         else:
             settings["detailed"] = True
     return make_env(**settings)

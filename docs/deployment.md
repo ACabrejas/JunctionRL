@@ -16,7 +16,7 @@ The ordinary Workbench starts disconnected. `--batch-live` remains available for
 
 ## Prepare a bundle
 
-For offline export, install `junctionrl[deploy]==0.6.5` in the planning environment. The worker checks the exact release recorded in `plan.json`. Install `junctionrl[experiment]==0.6.5` on the worker for CPU training, or `junctionrl[advanced]==0.6.5` when the plan requires `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
+For offline export, install `junctionrl[deploy]==0.6.6` in the planning environment. The worker checks the exact release recorded in `plan.json`. Install `junctionrl[experiment]==0.6.6` on the worker for CPU training, or `junctionrl[advanced]==0.6.6` when the plan requires `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
 
 From a source checkout with the installed commands, prepare separate bundles for the two matched variants.
 
@@ -38,6 +38,19 @@ print(files["plan.json"])
 ```
 
 One training variant runs train, validate-checkpoints, evaluate and report in order in the same `results` directory. Training defaults to one worker. Batch accepts `--workers N` up to the smaller of eight and the learner count. This parallelises independent learner seeds on one VM. Slurm training stays serial. The matched examples use learner seeds 11, 12 and 13, training traffic 101 through 106, validation 23 and evaluation 24 and 25. Check the ordered lists in both plans and again in the returned manifests.
+
+### Deploy an imported junction
+
+Start with the [saved, checked revision](junctions.md) in the local catalogue. Choose it in the Designer and review the training variant. The Batch and Slurm exports contain the approved `environment.imported` bundle inline. No worker needs access to the original paths or catalogue. Compare `plan.json` → `import_sha256` to the saved revision. Verify the network, demand, approach and lane ordering, selected signal stages and clearance timings before approving the job. Fixed routes repeat the schedule across learner and traffic seeds, including validation and evaluation. For separate seeded draws use reviewed generated traffic.
+
+Allow up to 2 MiB of combined UTF-8 network and route sources and 3 MiB for the canonical reviewed bundle. The Workbench also checks the total uncompressed recipe size before ZIP export. The configuration and plan each contain the source text, which can grow with escaping. If only ZIP export exceeds its limit, use `junctionrl-deploy` with the same reviewed training YAML in a new local directory. For oversized sources, consider named routes instead of repeated inline definitions and review the new revision. Generated demand changes the experiment.
+
+The same configuration checks apply on both targets. Use one reviewed junction revision per recipe. A training sweep can reuse that revision. Export a different revision separately. Collection tasks cannot use imported junctions. The worker checks the installed version, hashes and resolved settings and runs a 30-simulated-second SUMO compatibility check with seed 42 before training. Budget for that check. It exercises the source programme and cannot establish learning performance or all controlled transitions.
+
+**Keep exports private until authorised.** The YAML or sweep, plan, journals and returned evidence can contain original XML, including comments. Inspect identifiers, locations and route data yourself. Deployment rejects obvious paths or URLs in labels and XML comments. If blocked, prepare a shareable copy and review it as a new revision. Never edit the approved bundle in place.
+
+- For Batch, confirm the account, project, bucket, worker, exact junction hash and per-attempt costs. Authorise the original source transfer separately at submission. A retry needs fresh consent. No connection, saved preference or offline export grants transfer authority.
+- For manual Slurm, obtain permission for the cluster, shared directory and retention policy **before copying** the recipe. JunctionRL cannot enforce consent on manual copies.
 
 ### Export a network comparison
 
@@ -189,7 +202,7 @@ For a new live review, import `readiness` from `junctionrl.deployment`. Use `rep
 
 1. Follow the [spending controls](cloud-budget.md) to record the gross estimate and assumptions for `receipt["review_sha256"]`. This digest covers the operator binding, target, files and attempt.
 2. Read `allowance = operator.budget()`. If `allowed` is false, inspect `reason`. Otherwise show the operator the review and the full allowance, including prior commitments. The approval digest is `allowance["approval"]`. It also covers the estimate and current settings.
-3. After explicit approval of that exact attempt, pass the saved approval digest to `operator.submit(approved_sha256=approved_digest)`. This action can incur charges. The review digest alone is insufficient. If approval has expired, present the current review and allowance again.
+3. After explicit approval of that exact attempt, pass the saved approval digest to `operator.submit(approved_sha256=approved_digest)`. For an imported junction, obtain separate consent and also pass `transfer_sha256` equal to the exact `receipt["review"]["import_sha256"]`. The study Batch submit request uses the same field. Omit it for built-ins. Do not infer consent from knowing the hash. This action can incur charges. The review digest alone is insufficient. If approval has expired, present the current review and allowance again.
 
 ### Reconnect and recover
 

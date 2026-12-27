@@ -22,7 +22,7 @@ TEMPE_DEMAND = "tempe_observed"
 
 
 def scenario_kind(scenario):
-    if scenario == TEMPE_I744:
+    if scenario in (TEMPE_I744, "imported"):
         return "junction"
     for kind, scenarios in _SCENARIOS_BY_KIND.items():
         if scenario in scenarios:
@@ -61,6 +61,12 @@ def reference_controls(config):
             phase: [route_provenance(seed, env["duration_s"]) for seed in config[phase]["traffic_seeds"]]
             for phase in ("training", "validation", "evaluation")
         }
+    if env["scenario"] == "imported":
+        review = env["imported"]["review"]
+        controls["fixedGreenSeconds"] = review["fixed_green_s"]
+        controls["demandMode"] = review["demand"]["mode"]
+        if controls["demandMode"] == "fixed":
+            controls["note"] += " Every split reuses the supplied departures. Seeds do not create independent traffic."
     return controls
 
 
@@ -83,6 +89,8 @@ def junction_timing(environment):
     from ..stages import JUNCTION_STAGE_TIMING, StageTiming
 
     settings = environment.get("signal_timing")
+    if environment.get("scenario") == "imported":
+        return StageTiming(**environment["imported"]["review"]["timing"])
     if environment.get("scenario") == TEMPE_I744:
         from ..tempe_i744 import TIMING
 
@@ -183,7 +191,7 @@ def normalize_environment(value):
     value = _mapping(
         value, "environment",
         allowed={
-            "kind", "scenario", "duration_s", "demand", "reward", "spacing_m",
+            "kind", "scenario", "duration_s", "demand", "reward", "spacing_m", "imported",
             "decision_s", "interval_reward", "focus_junction", "stage_indices", "composition", "pedestrians",
             "reward_parameters", "fixed_green_s", "signal_timing", "observation_profile", "reward_combination",
         },
@@ -196,7 +204,11 @@ def normalize_environment(value):
         raise ValueError("environment.kind must be single_cross, junction or corridor")
     scenarios = _SCENARIOS_BY_KIND[kind]
     benchmark = kind == "junction" and scenario == TEMPE_I744
-    if scenario not in scenarios and not benchmark:
+    imported = kind == "junction" and scenario == "imported"
+    if imported != ("imported" in value):
+        raise ValueError("Use environment.imported with kind junction and scenario imported. "
+                         "Export the reviewed bundle or use junction config.")
+    if scenario not in scenarios and not benchmark and not imported:
         raise ValueError(f"environment.scenario must be one of {', '.join(scenarios)}")
     if kind != "corridor" and {"spacing_m", "focus_junction"} & value.keys():
         raise ValueError("spacing_m and focus_junction require the corridor environment")
@@ -225,7 +237,17 @@ def normalize_environment(value):
             from ..online_rewards import validate_online_reward
             validate_online_reward(reward, value.get("pedestrians", 0), parameters)
     demand = value.get("demand", TEMPE_DEMAND if benchmark else "arterial" if kind == "corridor" else "balanced")
-    if benchmark:
+    if imported:
+        from ..import_bundle import validate_bundle
+
+        locked = {"signal_timing", "stage_indices", "fixed_green_s", "composition", "pedestrians"}
+        if overrides := sorted(locked.intersection(value)):
+            raise ValueError(f"Remove environment.{overrides[0]}. Review the imported junction to change settings.")
+        if value.get("demand", "imported") != "imported":
+            raise ValueError("Use demand: imported. Configure traffic when reviewing the junction.")
+        bundle = validate_bundle(value["imported"])
+        demand, profile = "imported", None
+    elif benchmark:
         from ..tempe_i744 import MAX_DURATION_S
 
         if (demand != TEMPE_DEMAND or value.get("pedestrians", 0) != 0
@@ -241,6 +263,8 @@ def normalize_environment(value):
         "duration_s": _positive(value["duration_s"], "environment.duration_s"),
         "demand": demand, "reward": reward,
     }
+    if imported:
+        environment["imported"] = bundle
     if "observation_profile" in value:
         from .observation_profile import normalize_profile
 
@@ -301,6 +325,10 @@ def normalize_environment(value):
         ):
             raise ValueError("environment.stage_indices must contain at least two distinct valid stage indices")
         environment["stage_indices"] = indices
+    if imported:
+        from ..import_compat import validate_import_environment
+
+        validate_import_environment(environment)
     return environment
 
 
@@ -404,6 +432,10 @@ def normalize(config):
         if not math.isclose(parameters.setdefault("gamma", gamma), gamma, rel_tol=1e-7):
             raise ValueError("gamma must agree with interval_reward.discount_s and decision_s")
     algorithm = normalized["algorithm"]
+    if environment["scenario"] == "imported":
+        from ..import_compat import validate_import_config
+
+        validate_import_config(normalized)
     if algorithm["name"] in BUILTINS:
         architecture_settings(algorithm, environment=environment)
     if "observation_profile" in environment:

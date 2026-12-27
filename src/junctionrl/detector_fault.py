@@ -16,6 +16,8 @@ def normalize_detector_dropout(fault, environment):
         raise ValueError("detector_dropout requires lane_id, seed, start_s, end_s, duration_s and fallback")
     if environment["kind"] != "junction" or environment.get("pedestrians", 0):
         raise ValueError("detector_dropout requires a vehicle-only junction")
+    if environment.get("scenario") == "imported":
+        raise ValueError("detector_dropout is unavailable for imported SUMO junctions")
     if "observation_profile" in environment:
         raise ValueError("detector_dropout requires the native junction observation without a custom profile")
     lanes = {incoming for incoming, _ in controlled_lane_pairs(environment["scenario"])}

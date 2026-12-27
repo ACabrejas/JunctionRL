@@ -34,6 +34,14 @@ if json.dumps(actual, sort_keys=True, allow_nan=False) != json.dumps(plan["resol
     raise SystemExit("Runtime configuration or allocated seeds differ from the plan.")
 if Path("results").exists() or Path("results").is_symlink():
     raise SystemExit("Use a fresh directory. Preserve existing results for recovery.")
+if "import_sha256" in plan:
+    from junctionrl.deployment import _imported_bundle
+    from junctionrl.import_sumo import check_import
+    bundle = _imported_bundle(actual)
+    if bundle is None or bundle["sha256"] != plan["import_sha256"]:
+        raise SystemExit("Imported junction differs from the reviewed plan.")
+    if check_import(bundle).get("ok") is not True:
+        raise SystemExit("Worker SUMO compatibility check failed for the imported junction.")
 PY
 """.replace("PLAN_HASH", plan_hash)
     if sweep:

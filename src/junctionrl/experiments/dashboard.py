@@ -77,7 +77,7 @@ def _measured(metrics):
 
 def read_run(path):
     from .architecture import check_checkpoint_architecture
-    from .reporting import history_summary, network_summary
+    from .reporting import history_summary, junction_summary, network_summary
 
     document = manifest(path)
     config = document["config"]
@@ -88,6 +88,7 @@ def read_run(path):
     if "evaluation" in config:
         validate_measurements(config, "evaluation", result)
     env = config["environment"]
+    imported = junction_summary(env)
     validation, retained = _validation(path, document, result)
     references = {key: columns([dict(_measured(p["baselines"][key]), traffic_seed=p["traffic_seed"])
                                 for p in result["pairs"]]) for key in result["pairs"][0]["baselines"]}
@@ -120,6 +121,8 @@ def read_run(path):
                    resources={k: state[k] for k in ("training_elapsed_s", "checkpoint_payload_bytes") if k in state},
                    diagnostics=columns(logs), evaluation=columns(held), references=references,
                    config=config, runtime=result.get("runtime", {}))
+        if imported:
+            policy["importedJunction"] = imported
         if "history" in config.get("validation", {}):
             policy["validation_history"] = history_summary(policy["checkpoints"], len(retained[seed]))
         yield policy
@@ -134,12 +137,21 @@ def differences(policies):
                 delta = [a-b for a, b in zip(values, rows[key], strict=True) if a is not None and b is not None]
                 if delta:
                     yield (p["algorithm"], p["reward"], p["hold"], p["seed"], reference, key,
-                           len(delta), mean(delta), min(delta), max(delta), p.get("run"), p["scenario"])
+                           len(delta), mean(delta), min(delta), max(delta), p.get("run"),
+                           "imported:" + p["importedJunction"]["sha256"] if "importedJunction" in p else p["scenario"])
 
 
 def build(policies, destination):
     policies = list(policies)
     validate(policies)
+    # The manifest and report.json retain the complete XML. Avoid embedding a
+    # second private copy for every learner in the shareable HTML dashboard.
+    for i, policy in enumerate(policies):
+        if "importedJunction" in policy:
+            config = policy["config"]
+            env = dict(config["environment"])
+            del env["imported"]
+            policies[i] = dict(policy, config=dict(config, environment=env))
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(dict(policies=policies), ensure_ascii=True, allow_nan=False,

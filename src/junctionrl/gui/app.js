@@ -87,7 +87,7 @@ async function readRun(i,ticket){
   if(Object.hasOwn(metrics,query.get('validationMetric')))metric=query.get('validationMetric');
   const l=run.learner, env=run.config.environment;
   $('#toolbar').classList.toggle('starter',!!run.template);
-  $('#toolbar').innerHTML=`<div class="head"><div><h1>${esc(title(env?.scenario)||'Run unavailable')} ${l.algorithm?'<span class="tag">'+esc(l.algorithm.toUpperCase())+' · Seed '+esc(l.seed)+'</span>':''}</h1>
+  $('#toolbar').innerHTML=`<div class="head"><div><h1>${esc(env?.imported?.name||title(env?.scenario)||'Run unavailable')} ${l.algorithm?'<span class="tag">'+esc(l.algorithm.toUpperCase())+' · Seed '+esc(l.seed)+'</span>':''}</h1>
   <div class="meta">${[names[i],title(typeof env?.demand==='string'?env.demand:'Custom demand'),env&&env.duration_s+' s per episode',env&&(env.decision_s??3)+' s decisions',run.started_at?.slice(0,10)].filter(Boolean).map(s=>'<span>'+esc(s)+'</span>').join('')}</div></div>
   <div class="flex">${names.filter((_,k)=>!window.Workbench?.isStarter(k)).length>1&&!run.template?'<select id="runs" aria-label="Open run">'+names.map((name,k)=>window.Workbench?.isStarter(k)?'':'<option value="'+k+'" '+(i===k?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select>':''}
   ${run.report?'<a class="action" target="_blank" rel="noopener" href="/report/'+i+'">'+(run.learnerCount>1?'Shared report':'Source report')+' ↗</a>':''}
@@ -221,6 +221,17 @@ function overview(){
     <p class="sub">Check learning updates, independent learner seeds and held-out coverage before drawing conclusions.</p>
   </section>
   <div class="box" id="final"></div>`;
+  const bundle=run.config.environment?.imported;
+  if(bundle){
+    const panel=document.createElement('section');
+    panel.className='box';
+    panel.innerHTML=`<h2>${esc(bundle.name)}</h2>
+      <p>${bundle.review.demand.mode==='fixed'?'Fixed schedule · repeated traffic. Validation and final traffic seeds repeat the supplied departures. These draws cannot establish generalisation to new traffic.':'Generated demand · schedules follow the reviewed turning proportions and traffic seeds.'}</p>
+      <details><summary>Reviewed junction and signal stages</summary><div class="runGeometry"></div>
+        <p>Junction SHA-256 <code style="overflow-wrap:anywhere">${esc(bundle.sha256)}</code></p></details>`;
+    view.prepend(panel);
+    JunctionMap.mount(panel.querySelector('.runGeometry'),bundle.review);
+  }
   if($('#wb-long-chart')){
     const wrap=$('#wb-long-chart').parentElement;
     wrap.querySelector('.legend')?.remove();

@@ -1,5 +1,19 @@
 # Changes and migration
 
+## JunctionRL 0.6.6
+
+You can now [import one signalised SUMO junction](gui.md#import-a-single-signalised-sumo-junction), inspect its movements and reuse it in studies. The source archive includes three-arm and skewed four-arm examples under `examples/junctions/`.
+
+- Use a vehicle-only network with a single supported static programme. Choose the controllable greens and their timing. Amber and all-red clearances stay fixed.
+- Supply a route file to repeat scheduled departures, or set approach volumes and turning fractions for seeded traffic. Changing seeds does not change a supplied schedule.
+- **Save** checks a new junction in local SUMO. **Use in Designer** opens a short demonstration. Review the horizon, traffic and learning settings for your own study.
+- [Exchange a portable bundle](junctions.md#portable-worked-examples-both-demand-paths) through Workbench or `junctionrl junction`. The combined XML limit is 2 MiB and the canonical bundle limit is 3 MiB. The bundle retains the original XML, including comments. Inspect these before sharing.
+- Reports identify the imported junction. Each Batch submission or retry requires [permission to transfer that exact bundle](cloud-budget.md).
+
+### Upgrading
+
+Finish or recover active jobs with the package version that started them, then install 0.6.6 in a fresh virtual environment. Existing workspaces, built-in scenarios, Tempe, saved drafts, legacy Batch receipts, explicit recording caps, and cloud spending settings remain readable without migration.
+
 ## JunctionRL 0.6.5
 
 JunctionRL 0.6.5 adds shared neural network architecture controls, live parameter previews, and matched `Network architecture` study comparisons across the Workbench, CLI, Python study API, and reports while preserving provider defaults and scientific matching.

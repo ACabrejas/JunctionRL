@@ -58,7 +58,9 @@ def write_json(path, value):
         temporary = Path(directory) / "data"
         with io.TextIOWrapper(io.BufferedWriter(ReservedWriter(temporary, "w"), 1024 * 1024),
                               encoding="utf-8", newline="\n") as handle:
-            json.dump(value, handle, indent=2, allow_nan=False)
+            # Embedded SUMO source is bounded in UTF-8 bytes. ASCII escapes can
+            # inflate a valid manifest beyond the Workbench reader limit.
+            json.dump(value, handle, indent=2, allow_nan=False, ensure_ascii=path.name != "manifest.json")
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
@@ -135,7 +137,18 @@ def manifest(run):
     document = read_json(run / "manifest.json")
     if document["schema_version"] != SCHEMA_VERSION:
         raise ValueError(f"Unsupported run manifest schema at {run}")
+    _check_import(document.get("config", {}).get("environment", {}))
     return document
+
+
+def _check_import(environment):
+    """Reconstruct imported mappings from the embedded source on portable readback."""
+    if environment.get("scenario") == "imported":
+        from ..import_bundle import validate_bundle
+
+        return validate_bundle(environment.get("imported"))
+    if "imported" in environment:
+        raise ValueError("The embedded SUMO junction requires scenario imported.")
 
 
 def validate_measurements(config, phase, result):
@@ -151,6 +164,13 @@ def validate_measurements(config, phase, result):
             or [row["traffic_seed"] for row in pairs] != config[phase]["traffic_seeds"]
             or result.get("evaluation_protocol", {}) != protocol):
         raise ValueError(f"Unexpected {phase} checkpoint or traffic seed coverage")
+    environment = config.get("environment", {})
+    imported = _check_import(environment)
+    if imported:
+        from ..import_sumo import route_provenance
+
+        routes = imported["routesXml"]
+        fixed_digest = sha256(routes.encode("utf-8")).hexdigest() if routes is not None else None
     verified = True
     for row in pairs:
         if set(row["policies"]) != learners or set(row["baselines"]) != references:
@@ -185,7 +205,14 @@ def validate_measurements(config, phase, result):
         if len({item["scheduled"] for item in metrics}) != 1 or len(digests) != 1:
             raise ValueError(f"Different scheduled demand for traffic seed {row['traffic_seed']}")
         digest = digests.pop()
-        environment = config.get("environment", {})
+        if imported:
+            if digest is None:
+                raise ValueError("Imported junction evidence requires the SUMO route digest.")
+            if fixed_digest is not None and digest != fixed_digest:
+                raise ValueError("Traffic differs from the fixed SUMO route file in the imported junction.")
+            expected = route_provenance(imported, row["traffic_seed"], environment["duration_s"])
+            if any(item.get("imported") != expected for item in metrics):
+                raise ValueError(f"Imported junction or demand differs for traffic seed {row['traffic_seed']}.")
         if environment.get("scenario") == TEMPE_I744:
             from ..tempe_i744 import route_provenance
 

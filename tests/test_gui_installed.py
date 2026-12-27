@@ -116,6 +116,25 @@ class InstalledWorkbench(unittest.TestCase):
             with error:
                 return error.code, json.load(error)
 
+    def test_import_review_rejects_changed_selection_before_check(self):
+        from base64 import b64encode
+
+        network = dict(name="local.net.xml", base64=b64encode(b"x" * 300_000).decode())
+        body = dict(network=network, settings={})
+        with patch("junctionrl.import_sumo.review_import", return_value={"lanes": ["a"]}), \
+                patch("junctionrl.import_catalog.save_import") as save:
+            code, preview = self._post("/junction/review", body)
+            self.assertEqual(code, 200)
+            stale = dict(body, name="Changed", sha256=preview["sha256"],
+                         settings={"timing": {"minimum_green_s": 9}})
+            code, error = self._post("/junction/save", stale)
+            self.assertEqual(code, 400)
+            self.assertIn("Update the review", error["error"])
+            self.assertEqual(self._post("/junction/review", dict(body, path="other.xml"))[0], 400)
+            self.assertEqual(self._post("/junction/review", {"network": dict(network, base64="!")})[0], 400)
+            self.assertEqual(self._post("/validate", {"configs": [], "padding": "x"*300_000})[0], 413)
+            save.assert_not_called()
+
     def test_external_question_and_order_are_approval_bound(self):
         from junctionrl import study
 
