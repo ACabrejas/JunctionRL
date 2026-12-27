@@ -235,7 +235,7 @@ All captures below come from fictional offline 0.6.4 simulated-provider fixtures
 
 | Branch / step | Captured screens |
 | --- | --- |
-| Setup, worker, spending & mobile | [Connect setup](gui/cloud-setup.png) · [Worker guidance](gui/cloud-worker.png) · [Spending permission](gui/cloud-permission.png) · [Allowance](gui/cloud-allowance.png) · [Narrow layout](gui/cloud-mobile.png) |
+| Setup, worker, spending & mobile | [Connect setup](gui/cloud-setup.png) · [Worker guidance](gui/cloud-worker.png) · [Readiness and permissions](gui/cloud-permission.png) · [Allowance](gui/cloud-allowance.png) · [Narrow layout](gui/cloud-mobile.png) |
 | Review, quote & confirmation | [Prepared review](gui/cloud-review.png) · [Gross estimate](gui/cloud-estimate.png) · [Review submission](gui/cloud-confirm.png) |
 | Successful completion & recovery branch | [Running attempt](gui/cloud-running.png) · [Reconnect](gui/cloud-reconnect.png) · [Archive transfer](gui/cloud-transfer.png) · [Trust and import](gui/cloud-trust.png) · [Verified receipt](gui/cloud-verified.png) · [Imported results](gui/cloud-results.png) |
 | Separate cancellation & retry branch | [Cancel job](gui/cloud-cancel.png) · [Review retry](gui/cloud-retry.png) |
