@@ -82,15 +82,17 @@ def job(tmp_path):
         checkpoints = {str(s): ck for s in learners}
         for seed in learners:
             policy = root / "policies" / str(seed)
-            write_json(policy / "latest.json", dict(checkpoint=ck))
+            write_json(policy / "latest.json", dict(checkpoint=ck, history=[ck]))
             episode = dict(episode=1, episode_decisions=18 // seconds, traffic_seed=101,
                            traffic_metrics=_metrics(999, "1"))
             write_json(policy / "checkpoints" / ck / "state.json",
                        dict(completed_episodes=1, episodes=[episode], decisions=18 // seconds))
             _trace(config, policy, seed, seconds)
         write_json(root / "checkpoint-validation.json", dict(phase="validation", checkpoints=checkpoints,
+                   history=config["validation"]["history"],
+                   selected_checkpoints={str(s): [ck] for s in learners},
                    pairs=[dict(policy_seed=s, traffic_seed=23, completed_episodes=1, checkpoint=ck,
-                               metrics=_metrics(2000, "2")) for s in learners]))
+                               decisions=18 // seconds, metrics=_metrics(2000, "2")) for s in learners]))
         pairs = []
         for draw in [24, 25]:
             refs = dict(fixed=_metrics(400, "3"), queue=_metrics(500, "3"))

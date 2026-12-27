@@ -28,6 +28,7 @@ Module names below are relative to `junctionrl`. For example, `junction_env` cor
 
 | Operation and manual chapter | Modules | Acceptance check |
 | --- | --- | --- |
+| [Choose traffic and score saved checkpoints](experiments-runner.md) | `experiments.seeds`, `experiments.validation_schedule`, `experiments.scoring`, `experiments.supplemental`, `gui.score_actions` | `test_seed_resolution063.py`, `test_validation_schedule063.py`, `test_scoring063.py`, `test_supplemental063.py`, `test_scheduled_evidence.py`, `test_sparse_reporting063.py`, `test_cli063.py`, `test_gui_schedule.py` cover matched traffic, recovery, approved selections and evidence |
 | [Check measurement costs](performance.md) | `_vehicle_sampling` | `test_vehicle_sampling.py`, `test_scoring_measurements.py` check same-tick fallback, lane order, partial decisions, reward dependencies and skipped vehicle queries |
 | [Operate an approved study](study.md) | `study`, `study_catalog`, `study_results` | `test_study.py`, `test_study_catalog.py`, `test_study_results.py`, `test_gui_inspect.py` check discovery, approval, coverage and paired comparisons |
 | [Control cloud spending](cloud-budget.md) | `deployment.budget`, `deployment.journals`, `deployment.study` | `test_cloud_budget.py`, `test_cloud_study.py`, `test_study_workspace.py` check the operator switch, spending commitments and agreement across clients |
