@@ -598,7 +598,7 @@ def _scores(root, run, validation):
     checkpoint = learner["checkpoint"]
     _require(checkpoint and data["checkpoints"].get(key) == checkpoint,
              f"Stale or unverified {phase}. The latest checkpoint does not match.")
-    if not validation and run["config"]["environment"].get("scenario") == "imported":
+    if not validation and run["config"].get("environment", {}).get("scenario") == "imported":
         from ..experiments.storage import validate_measurements
         validate_measurements(run["config"], phase, data)
     pairs = data["pairs"]
@@ -674,7 +674,7 @@ def _scores(root, run, validation):
 
 def _report(root, run):
     data = _bounded_json(root / "report.json")
-    if run["config"]["environment"].get("scenario") == "imported":
+    if run["config"].get("environment", {}).get("scenario") == "imported":
         from ..experiments.reporting import junction_summary
         _require(data.get("importedJunction") == junction_summary(run["config"]["environment"]),
                  "Junction evidence differs from the reviewed scenario. Rebuild this report.")

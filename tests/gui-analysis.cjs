@@ -77,7 +77,7 @@ test('Comparison → final evaluation keeps the selected draw and export through
     if(route.request().method()!=='GET')return route.fallback();
     const {pathname}=new URL(route.request().url());
     if(pathname==='/')return route.fulfill({path:path.join(gui,'workbench.html')});
-    if(/^\/[a-z]+\.(css|js|svg)$/.test(pathname))return route.fulfill({path:path.join(gui,pathname.slice(1))});
+    if(/^\/[a-z-]+\.(css|js|svg)$/.test(pathname))return route.fulfill({path:path.join(gui,pathname.slice(1))});
     if(Object.hasOwn(endpoints,pathname))return route.fulfill({json:endpoints[pathname]});
     return route.fallback();
   });
@@ -530,7 +530,7 @@ test('Supplemental scoring requires exact approval and reconnects to the same sa
   await page.route('https://fixture.local/**',async route=>{
     const {pathname}=new URL(route.request().url());
     if(pathname==='/')return route.fulfill({path:path.join(gui,'workbench.html')});
-    if(/^\/[a-z]+\.(css|js|svg)$/.test(pathname))return route.fulfill({path:path.join(gui,pathname.slice(1))});
+    if(/^\/[a-z-]+\.(css|js|svg)$/.test(pathname))return route.fulfill({path:path.join(gui,pathname.slice(1))});
     if(Object.hasOwn(endpoints,pathname))return route.fulfill({json:endpoints[pathname]});
     if(!pathname.startsWith('/scores/'))return route.fallback();
     const body=route.request().postDataJSON();

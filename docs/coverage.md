@@ -134,6 +134,7 @@ The five top-level YAML sections are `environment`, `algorithm`, `training`, `va
 | --- | --- |
 | `kind`, `scenario`, `duration_s` | Required. Select `single_cross`, `junction` or `corridor`, a matching layout and a positive integer horizon in seconds |
 | `demand` | Defaults to arterial for corridors and balanced elsewhere. Alternatively supply equal-length lists under `N`, `E`, `S`, `W`. Each integer rate is 0–3,600 vehicles/h in equal-duration bins |
+| `imported` | For an [imported junction](junctions.md), supply the reviewed bundle here and set both `scenario` and `demand` to `imported`. Use `junctionrl junction config` to generate the complete configuration. |
 | `composition`, `pedestrians` | Default cars and zero walkers. Choose a fleet preset or vehicle-class shares summing to one. Walking demand is an integer from 0 to 3,600 people/h per junction |
 | `reward`, `reward_parameters` | Default queue sum at one intersection, network reward on corridors. Supply a parameter mapping only for a compatible catalogue entry |
 | `spacing_m`, `focus_junction` | Corridor only. Override link spacing with at least 25 m. Select the local reward junction by zero-based index, initially 0 |
@@ -189,7 +190,7 @@ The following inventory covers the direct build and optional dependencies declar
 | Role and installation extra | Distributions and local evidence |
 | --- | --- |
 | Build | `setuptools` 84.2.1, MIT |
-| SUMO | `eclipse-sumo`, `sumo-data`, `traci`, Windows `libsumo` 1.29.0, EPL-2.0 OR GPL-2.0-or-later |
+| SUMO | `eclipse-sumo`, `sumo-data`, `sumolib`, `traci`, Windows `libsumo` 1.29.0, EPL-2.0 OR GPL-2.0-or-later |
 | Environment | `gymnasium` 1.4.0, MIT. `numpy` 2.4.6 includes BSD-3-Clause, 0BSD, MIT, Zlib and CC0-1.0 labels |
 | Online providers | `stable-baselines3` 2.9.2 and `sb3-contrib` 2.9.2, MIT |
 | GUI and deployment planning | `PyYAML` 6.0.5, MIT. Browser assets are included with the wheel. |
