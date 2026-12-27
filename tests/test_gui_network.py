@@ -2,7 +2,7 @@
 from junctionrl.experiments.storage import read_json, write_json
 from junctionrl.gui.adapter import load_catalog_entry
 from junctionrl.gui.evidence import import_evidence
-from test_batch_evidence import bundle  # noqa: F401
+from test_batch_evidence import bundle, evidence_run  # noqa: F401
 
 
 def test_optional_network_evidence_is_checked_in_its_own_section(bundle):

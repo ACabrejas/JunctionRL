@@ -691,8 +691,8 @@ test('1500 episodes keep raw extremes, selection and gaps through smoothing and 
 
 test('Investigation reports withhold undefined and unmatched differences',async t=>{
   const page=await harness(t);
+  await page.addScriptTag({path:path.join(gui,'planner.js')});
   await page.evaluate(()=>{
-    window.Planner={num:String};
     const config={algorithm:{name:'ppo'},environment:{scenario:'five_leg',decision_s:9},
       training:{traffic_seeds:[101],policy_seeds:[11,12]},validation:{traffic_seeds:[23]},evaluation:{traffic_seeds:[24]}};
     const plan={question:'How long until green?',reviewer:'Reviewer',metric:'response',
