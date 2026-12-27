@@ -75,6 +75,21 @@ class InstalledWorkbench(unittest.TestCase):
             self.assertEqual(x["end_s"] - x["start_s"], 60)
         self.assertNotIn("detectorIntervals", validate_config(starter()["config"]))
 
+    def test_network_preview_uses_plan_defaults_but_legacy_manifest_stays_raw(self):
+        from junctionrl.experiments.network_preview import network_preview
+
+        config = deepcopy(starter()["config"])
+        config["algorithm"] = {"name": "ppo"}
+        preview = json.loads(self.fetch("/network-preview", {"config": config}))
+        row, = json.loads(self.fetch("/validate", {"configs": [config]}))
+        self.assertEqual(preview, row["network"])
+        self.assertEqual(preview["input_encoding"], "traffic_v1")
+        self.assertEqual(network_preview(config)["input_encoding"], "raw")
+        self.assertNotEqual(preview["input_dim"], network_preview(config)["input_dim"])
+        config["algorithm"]["parameters"] = {"policy_kwargs": {"net_arch": {"pi": [64], "vf": [1, False]}}}
+        row, = json.loads(self.fetch("/validate", {"configs": [config]}))
+        self.assertEqual(row["errors"][0]["path"], "algorithm.parameters.policy_kwargs.net_arch.vf.1")
+
     def test_assets_and_empty_workspace(self):
         self.assertIn(b"JunctionRL", self.fetch("/"))
         for name in ("workbench.js", "jobs.js", "deploy.js", "mark.svg", "jobs.css", "settings.js", "settings.css", "guide"):

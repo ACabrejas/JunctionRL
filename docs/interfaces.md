@@ -2,7 +2,7 @@
 
 Run the examples from the project checkout after completing [installation](install.md). A wheel installation exposes the same commands and Python APIs. The files under `examples` come with the source archive. Give each new configuration a fresh output directory so that its checkpoints, manifests and measurements stay together.
 
-Use this JunctionRL 0.6.4 reference to compare the Workbench and CLI, inspect a saved experiment and connect a Python controller.
+Use this JunctionRL 0.6.5 reference to compare the Workbench and CLI, inspect a saved experiment and connect a Python controller.
 
 ## Command index
 
@@ -53,14 +53,20 @@ Compare the CLI's `config` and `exposure` with the same Workbench variant in ord
 
 Workbench applies additional learner checks. For example, with PPO advantage normalisation enabled, it rejects `n_steps: 1` or `batch_size: 1`. The YAML normaliser can accept these values. Use at least two for both settings in this mode. If the batch exceeds the rollout, inspect `exposure.learning.effective_batch_size` and `exposure.warnings` before proceeding.
 
-For preset overrides, nested mappings merge and lists replace the entire list. Switching algorithms clears the old algorithm parameters first. Changing episode count alone in standalone YAML or when `seedPolicy` is omitted preserves the explicit seed lists, recording limit and checkpoint interval (by contrast, new Workbench drafts default to automatic managed seeds via **Vary traffic**). To preview managed seeds from Python without launching a job:
+For preset overrides, nested mappings merge and lists replace the entire list. Switching algorithms clears the old algorithm parameters first. Changing episode count alone in standalone YAML or when `seedPolicy` is omitted preserves the explicit seed lists, recording limit and checkpoint interval (by contrast, new Workbench drafts default to automatic managed seeds via **Vary traffic**). To preview managed seeds or a matched neural-network comparison from Python without launching a job:
 
 ```python
 from junctionrl import study
 
-request = study.discover()["exampleRequest"]
+catalog = study.discover()
+# Inspect per-learner architecture support without importing PyTorch:
+capabilities = catalog["networkCapabilities"]
+
+request = catalog["exampleRequest"]
 request["seedPolicy"] = {"mode": "automatic"}  # optional: learners, validation, evaluation counts
 # Or repeat a fixed set: request["seedPolicy"] = {"mode": "repeat", "repeat_every": 10}
+# Or expand a matched architecture comparison from one base config (see examples/configs/networks.json):
+# request["networkArchitectures"] = [[32, 32], [64, 64], [128, 128], [128, 64, 32]]
 preview = study.preview("my-study", request)
 ```
 

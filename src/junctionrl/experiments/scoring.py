@@ -64,7 +64,7 @@ def scheduled_targets(config, latest, *, final_only=False):
         for index in indices:
             path, count, decisions = records[index]
             _safe_folder(path)
-            digest = verified_model_digest(path)
+            digest = verified_model_digest(path, config=config)
             targets.append((int(key), path, count, decisions, digest))
     return targets
 

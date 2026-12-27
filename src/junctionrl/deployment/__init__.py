@@ -112,14 +112,18 @@ def build_plan(config, *, target, workers=1, estimated_wall_seconds=None, estima
                                  minimum_free_bytes=minimum_free_bytes, wall_time_limit_seconds=wall_time_limit_seconds)
     try:
         name, payload, resolved, extra = _resolve(deepcopy(config))
+        recipe = dict(schema_version=1, target=target, workers=workers, input=name,
+                      input_sha256=_digest(payload), junctionrl_version=version("junctionrl"),
+                      required_extra=extra, resolved=resolved, output="results", resources=resources)
         if name == "config.yaml":
+            from ..experiments.network_preview import network_preview
+
             if target == "batch":
                 resources["workload"] = review_workload(resolved, resources)
             elif workers != 1:
                 raise ValueError("Use one worker for explicit training. Use a sweep for parallel tasks.")
-        plan = _json(dict(schema_version=1, target=target, workers=workers, input=name,
-                          input_sha256=_digest(payload), junctionrl_version=version("junctionrl"),
-                          required_extra=extra, resolved=resolved, output="results", resources=resources))
+            recipe["network"] = network_preview(resolved)
+        plan = _json(recipe)
     except (AttributeError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         raise ValueError(f"Invalid deployment configuration: {exc}") from exc
     files = {"plan.json": plan, name: payload, "run.sh": runner(_digest(plan), workers, name == "sweep.json")}

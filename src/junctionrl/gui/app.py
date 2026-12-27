@@ -25,7 +25,7 @@ ASSETS.update({"visual.css": "text/css", "designer.css": "text/css"})
 
 
 ASSETS["workbench.html"] = "text/html"
-for module in ("workbench", "compare", "curves", "portable", "jobs", "deploy", "batch", "research", "review", "settings"):
+for module in ("workbench", "network", "compare", "curves", "portable", "jobs", "deploy", "batch", "research", "review", "settings"):
     ASSETS[module + ".js"] = "text/javascript"
     ASSETS[module + ".css"] = "text/css"
 
@@ -356,6 +356,15 @@ class Handler(BaseHTTPRequestHandler):
                 if checked["errors"]:
                     raise ValueError(checked["errors"][0]["message"])
                 return self.reply(validation_schedule_page(checked["config"], offset=data["offset"]))
+            if self.path == "/network-preview":
+                from ..experiments.network_preview import network_preview
+                # Resolve the same defaults as a new plan without touching seed schedules.
+                # Relocated results use their original manifest via adapter._load.
+                from ..experiments.config import _algorithm, normalize_environment
+                config = data["config"]
+                env = normalize_environment(config["environment"])
+                algorithm = _algorithm(config["algorithm"], env["kind"])
+                return self.reply(network_preview(dict(environment=env, algorithm=algorithm)))
             if self.path == "/validate":
                 configs = data["configs"]
                 if not isinstance(configs, list) or not 1 <= len(configs) <= 6:

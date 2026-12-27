@@ -145,7 +145,7 @@ async function startWorkbench(t, {width = 1280, height = 900, deviceScaleFactor 
     if(Object.hasOwn(attempts,endpoint))attempts[endpoint]++;
   });
   t.after(()=>t.diagnostic(JSON.stringify({version,started,viewport:nativeZoom?'native':{width,height},attempts})));
-  const safePosts = new Set(['/validate', '/validation-page', '/study/preview', '/drafts', '/prepare']);
+  const safePosts = new Set(['/network-preview', '/validate', '/validation-page', '/study/preview', '/drafts', '/prepare']);
   let simulateSubmitFailure = false;
   await context.route('**/*', route => {
     const request = route.request();

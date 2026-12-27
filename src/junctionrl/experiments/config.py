@@ -10,7 +10,8 @@ from ..demand import APPROACHES, PROFILES, DemandProfile
 from ..junctions import JUNCTIONS
 from ..scenarios import SCENARIOS as CROSSROADS
 from ..sumo import MAX_SEED
-from .algorithms import REGISTRY
+from .algorithms import BUILTINS, REGISTRY
+from .architecture import architecture_settings
 from .validation_schedule import normalize_history
 
 
@@ -403,6 +404,8 @@ def normalize(config):
         if not math.isclose(parameters.setdefault("gamma", gamma), gamma, rel_tol=1e-7):
             raise ValueError("gamma must agree with interval_reward.discount_s and decision_s")
     algorithm = normalized["algorithm"]
+    if algorithm["name"] in BUILTINS:
+        architecture_settings(algorithm, environment=environment)
     if "observation_profile" in environment:
         if algorithm["inputs"] != "raw":
             raise ValueError("environment.observation_profile requires algorithm.inputs: raw")

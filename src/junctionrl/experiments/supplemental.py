@@ -6,6 +6,7 @@ import json
 import re
 
 from .algorithms import REGISTRY
+from .architecture import check_checkpoint_architecture
 from .config import normalize
 from .housekeeping import _directory, _file, _root
 from .storage import lock_run, manifest, policy_directory, read_json, retained_checkpoints, runtime, write_json
@@ -136,6 +137,7 @@ def _review(run, selection, *, snapshot=None):
         state = read_json(path / "state.json")
         reasons.extend(_requirements(config, state.get("runtime", document.get("runtime", {})), current))
         try:
+            check_checkpoint_architecture(config, state)
             digest = model_digest(path)
         except (OSError, ValueError) as error:
             reasons.append(f"Episode {count}: {error}")

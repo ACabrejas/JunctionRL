@@ -145,3 +145,23 @@
 
 .cmp-scroll-guide:not([hidden]){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;font-size:.875rem;color:var(--muted)}
 .cmp-scroll-guide button{min-height:36px;font-size:inherit}
+
+/* Common study and outcome summaries reflow to one column in narrow panels. */
+#networkChoices{margin-top:1rem;min-width:0;overflow-wrap:anywhere}
+#networkChoices .network-choice{display:flex;align-items:end;gap:.65rem;flex-wrap:wrap;margin-block:.8rem}
+#networkChoices .network-choice label{flex:1 1 11rem;min-width:0}
+#networkChoices input{display:block;width:100%;min-width:0;margin-top:.3rem}
+#networkChoices .d-actions{display:flex;gap:.6rem;flex-wrap:wrap}
+#networkChoices button{max-width:100%;white-space:normal;height:auto;min-height:2.5rem}
+#shapeExample[hidden]{display:none}
+#shapeExample p{margin:.55rem 0}
+.network-plan{margin-block:1.25rem;min-width:0;overflow-wrap:anywhere}
+.network-plan p{margin:.55rem 0}
+.network-grid{display:grid;gap:.65rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));margin:.85rem 0}
+.network-grid>div{display:flex;flex-direction:column;gap:.4rem;min-width:0;padding:.85rem;border:1px solid var(--line);border-radius:.65rem;background:#f5faf9;color:#18374a;font-variant-numeric:tabular-nums}
+.network-grid strong{font-size:1.1rem;color:#00665b}
+.network-grid span{color:#435869}
+.network-grid span b,.network-grid small{display:block;color:#18374a;font-size:1rem}
+.network-grid small{font-size:.9rem;font-weight:400}
+#networkResults .network-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
+#networkResults .network-grid span:has(b){padding-top:.45rem;border-top:1px solid var(--line)}

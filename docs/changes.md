@@ -1,5 +1,24 @@
 # Changes and migration
 
+## JunctionRL 0.6.5
+
+JunctionRL 0.6.5 adds shared neural network architecture controls, live parameter previews, and matched `Network architecture` study comparisons across the Workbench, CLI, Python study API, and reports while preserving provider defaults and scientific matching.
+
+### Neural network controls and live parameter preview
+
+- **Shared capability registry and native `policy_kwargs` persistence.** `experiments.architecture` exposes `architecture_capabilities()`, `architecture_settings()`, and `edit_architecture()` across all 13 built-in online learners without importing PyTorch. All 13 learners support hidden widths (`net_arch`, including unequal stacks and empty `[]`) and six allow-listed activation names (`relu`, `leaky_relu`, `tanh`, `elu`, `gelu`, `silu`) mapped safely without code execution. Only `ppo`, `a2c`, `trpo`, `maskable_ppo`, and `recurrent_ppo` allow split `{"pi": [...], "vf": [...]}` widths and `ortho_init`; `recurrent_ppo` additionally exposes `lstm_hidden_size` and `n_lstm_layers`. Overrides persist only under `algorithm.parameters.policy_kwargs`, resets clear only the five architecture fields while preserving unrelated keys, valid unsupported imports stay inspectable and exportable, and incompatible checkpoint resumes are rejected.
+- **Core network preview and unique trainable parameter accounting.** `experiments.network_preview.network_preview(config)` computes encoded input size, hidden layers, recurrent/head structure, and unique trainable parameter counts (counting shared parameters once and excluding frozen target copies) without touching RNG or training state, labelling unknown custom structures honestly.
+- **Workbench Controller → Neural network editor.** Adds **Architecture preset** (`Algorithm default` resetting widths only, `Small (32 × 32)`, `Medium (64 × 64)`, `Large (128 × 128)`, `Deep (128 × 64 × 32)`, `Custom`), **Customize layers** (add, remove, reorder, resize), **Match hidden widths** / unlink and **Confirm matching widths** for split actor–critic learners, **Activation**, **Advanced network options** (orthogonal initialisation and `recurrent_ppo` hidden state size / recurrent layers), **Use network defaults** (explicit reset of all five architecture fields), and a live diagram with an expandable accessible text equivalent (**Network in words and how parameters are counted**).
+
+### Matched architecture comparisons and reporting
+
+- **Study comparison factor and CLI expansion.** **Study → Compare one factor → Network architecture** (`comparison.path = "algorithm.parameters.policy_kwargs.net_arch"`, with **Compare four shapes with Tanh → Apply four shapes**) and the optional top-level `networkArchitectures` study request key (requiring one base config without `net_arch`; see [examples/configs/networks.json](../examples/configs/networks.json)) expand matched variants before seed resolution. `study.discover()` exposes `networkCapabilities`, preview plans and study results include top-level `networks` (`null` when missing) and `matchedArchitectures` (exact normalised config equality outside `net_arch`, distinct effective shapes, and verified pairs in Results), and study results surface `variants[].training[].trainingElapsedSeconds` and `trainingReturns` (at most 100 evenly spaced unsmoothed samples including endpoints; full curves remain in the dashboard).
+- **Report provenance, elapsed training time, and comparison CSV.** `report.json` adds `network` (`total_trainable_parameters`, `summary_text`, `requested`, `effective`), `training_provenance`, and per-policy `training_elapsed_s` from committed checkpoint state, surfaced by `dashboard.read_run` while keeping older records readable. Workbench **Compare → Export CSV ↓** keeps existing columns in order and appends `requested_policy_kwargs_json`, `effective_net_arch_json`, `effective_activation_fn`, `total_trainable_parameters`, and `training_elapsed_s`. Results show parameter count, elapsed training time, physical traffic outcomes, and learning curves together without automatic architecture search or winner promotion.
+
+### Upgrading
+
+Finish or recover active jobs with the package version that started them, then install 0.6.5 in a fresh virtual environment. Existing workspaces, saved drafts, legacy Batch receipts, explicit recording caps, and cloud spending settings remain readable without migration.
+
 ## JunctionRL 0.6.4
 
 JunctionRL 0.6.4 brings user-owned Google Cloud Batch setup, readiness preflight, reviewed duration and worker overrides, scratch and retrieval bounds, and scoped archive discovery into the ordinary Workbench and study CLI while keeping default startup disconnected and cloud spending off.

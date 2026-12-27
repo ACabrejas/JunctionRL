@@ -6,6 +6,6 @@ authors:
   - family-names: Cabrejas Egea
     given-names: Alvaro
 repository-code: "https://github.com/ACabrejas/JunctionRL"
-version: 0.6.4
+version: 0.6.5
 doi: "10.5281/zenodo.25671365"
 license: MIT

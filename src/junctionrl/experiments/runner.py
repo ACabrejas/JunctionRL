@@ -18,6 +18,7 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.logger import TensorBoardOutputFormat
 
 from .algorithms import ALGORITHMS, REGISTRY
+from .architecture import check_checkpoint_architecture, checkpoint_architecture
 from .config import dropout_reference_ids, evaluation_protocol, evaluation_reference_ids
 from .diagnostics import Diagnostics
 from .policies import MaskedRequests
@@ -86,12 +87,13 @@ class TrainingCheckpoints(BaseCallback):
     """Record actual terminals, then save only after a native SB3 rollout update."""
 
     def __init__(self, directory, algorithm, training, env, previous, run_runtime, dataset, stopped=None,
-                 progress=None):
+                 progress=None, *, architecture=None):
         super().__init__()
         self.directory = directory
         self.dataset = dataset
         self.diagnostics = Diagnostics(directory, previous, algorithm)
         self.algorithm = algorithm
+        self.architecture = architecture
         self.training = training
         self.env = env
         self.records = [] if previous is None else previous["episodes"]
@@ -139,6 +141,7 @@ class TrainingCheckpoints(BaseCallback):
         if completed <= self.saved_episodes or completed < next_target:
             return
         save_checkpoint(self.directory, self.algorithm, self.model, {
+            **({"architecture": self.architecture} if self.architecture is not None else {}),
             "completed_episodes": completed,
             "requested_episodes": budget,
             "overshoot_episodes": max(0, completed - budget),
@@ -203,6 +206,8 @@ def _require_tensorboard(training):
 def _train_policy(run, config, seed, run_runtime, *, stopped=None):
     directory = policy_directory(run, seed)
     checkpoint, previous = latest_checkpoint(directory)
+    if previous is not None:
+        check_checkpoint_architecture(config, previous)
     training = config["training"]
     completed = 0 if previous is None else previous["completed_episodes"]
     recording = training.get("recording")
@@ -260,7 +265,7 @@ def _train_policy(run, config, seed, run_runtime, *, stopped=None):
         if recording:
             recorder.model = model
         callback = TrainingCheckpoints(directory, name, training, env, previous, run_runtime, dataset, stopped,
-                                       progress)
+                                       progress, architecture=checkpoint_architecture(config))
         # Keep the decision-based SB3 schedules on one upper bound across checkpoint resumes.
         total = training["episodes"] * decision_bound(environment) + callback.discarded
         # A large prior rollout can leave a partial episode after the latest completion.
@@ -296,6 +301,7 @@ def _finished_checkpoints(run, config):
             checkpoint, state = latest_checkpoint(directory)
         if state is None or state["completed_episodes"] < config["training"]["episodes"]:
             raise RuntimeError(f"Policy seed {seed} has an incomplete budget. Resume the run first.")
+        check_checkpoint_architecture(config, state)
         checkpoints[str(seed)] = checkpoint
     return checkpoints
 
@@ -506,6 +512,11 @@ def resume(run, *, workers=1):
     check_run_headroom(run)
     with lock_run(run):
         config = _continuation_config(run)
+        # Refuse the entire resume before any other seed starts or advances.
+        for seed in config["training"]["policy_seeds"]:
+            _, state = latest_checkpoint(policy_directory(run, seed))
+            if state is not None:
+                check_checkpoint_architecture(config, state)
         return _continue(run, config, _worker_count(config, workers))
 
 

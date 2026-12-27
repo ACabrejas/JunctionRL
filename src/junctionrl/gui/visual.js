@@ -230,7 +230,7 @@
     priority_alpha:'Replay priority strength',priority_beta:'Replay bias correction',cg_max_steps:'Solver steps',
     cg_damping:'Solver damping',line_search_shrinking_factor:'Step reduction factor',
     line_search_max_iter:'Step-size attempts',n_critic_updates:'Value model updates',
-    sub_sampling_factor:'Solver sample spacing',policy_kwargs:'Network settings'
+    sub_sampling_factor:'Solver sample spacing'
   };
   const parameterHelp={
     gamma:'How much a reward one decision later is worth. For example, 0.99 gives it 99% of its value now.',
@@ -267,8 +267,7 @@
     line_search_shrinking_factor:'How much of the previous step to try when a TRPO update is too large.',
     line_search_max_iter:'How many smaller steps TRPO will try before giving up on the current update.',
     n_critic_updates:'How many times TRPO updates its estimate of future reward for each group of decisions.',
-    sub_sampling_factor:'TRPO uses every nth example to compute its update direction. Use 1 to include them all.',
-    policy_kwargs:'Custom network settings from the source configuration. Review or edit them in YAML.'
+    sub_sampling_factor:'TRPO uses every nth example to compute its update direction. Use 1 to include them all.'
   };
   const integerParams=new Set(['n_steps','batch_size','n_epochs','buffer_size','learning_starts','train_freq','gradient_steps',
     'target_update_interval','atoms','cg_max_steps','line_search_max_iter','n_critic_updates','sub_sampling_factor']);
@@ -319,7 +318,7 @@
   function parameters(algo,spec,linked){
     const values=algo.parameters||{}, defaults=spec?.defaults||{};
     const fields=[...new Set([...Object.keys(defaults),...Object.keys(values),...Object.keys(parameterHelp),...booleanParams])];
-    return fields.filter(name=>(name!=='policy_kwargs'||Object.hasOwn(values,name))&&
+    return fields.filter(name=>name!=='policy_kwargs'&&
       (spec?.parameters?.includes(name)||Object.hasOwn(defaults,name))).map(name=>{
       const value=values[name], fallback=parameterDefault(name,spec);
       const path='algorithm.parameters.'+name;
@@ -327,7 +326,7 @@
       const tip=name==='n_steps'&&spec.off_policy?'How many successive decisions contribute rewards to one learning target.':
         parameterHelp[name]||'Optional setting for this algorithm. Its provider defines how it is used.';
       if(name==='gamma'&&linked)return `<div class="vj-field"><b>${esc(label)}</b> ${help(tip)}<p>See Discount between decisions below. It is calculated from Reward time constant.</p></div>`;
-      if(name==='policy_kwargs'||(value!==undefined&&value!==null&&typeof value!=='number'&&typeof value!=='boolean'&&value!=='invalid number'))
+      if((value!==undefined&&value!==null&&typeof value!=='number'&&typeof value!=='boolean'&&value!=='invalid number'))
         return `<div class="vj-field"><b>${esc(label)}</b> ${help(tip)}<code>${esc(JSON.stringify(value))}</code></div>`;
       const widget=booleanParams.has(name)||typeof value==='boolean'?
         select(path,label,['','true','false'],value==null?'':String(value),v=>v===''?'Use default':v==='true'?'On':'Off',tip):
@@ -354,6 +353,7 @@
         </div>
         <div class="vj-method"></div>
         <div class="vj-observation"></div>
+        <div id="networkEditor"></div>
         <details class="vj-advanced"><summary>Advanced parameters</summary>
           <p class="sub">A value you enter overrides the algorithm default for this draft. Clear a field to use its default.</p>
           <div class="vj-tools">
@@ -429,12 +429,14 @@
       history.oninput=()=>{
         profile.history=Number.isFinite(history.valueAsNumber)?history.valueAsNumber:null;
         ctx.change(history.dataset.field,profile.history);
+        NetworkEditor.refresh(network,ctx.config);
         width();
       };
       for(const box of host.querySelectorAll('[data-reading]'))box.onchange=()=>{
         const key=box.dataset.reading;
         profile.fields=box.checked?[...profile.fields,key]:profile.fields.filter(name=>name!==key);
         ctx.change('environment.observation_profile.fields',profile.fields);
+        NetworkEditor.refresh(network,ctx.config);
         showObservation();
         host.querySelector('[data-reading="'+key+'"]').focus({preventScroll:true});
       };
@@ -475,6 +477,7 @@
           if(value===undefined)delete algo.parameters[key];else algo.parameters[key]=value;
           if(ctx.config.algorithm.parameters)ctx.change(path,value);
           else ctx.change('algorithm.parameters',structuredClone(algo.parameters));
+          NetworkEditor.refresh(network,ctx.config);
           const note=host.querySelector('[data-default-for="'+key+'"]');
           if(note)note.textContent=parameterNote(key,algo,info);
           if(value===undefined&&input.tagName==='INPUT')input.placeholder=String(parameterDefault(key,info)??'Default');
@@ -602,8 +605,12 @@
       }
       showDiscount();
     }
+    const network=container.querySelector('#networkEditor');
     control(container,'algorithm.name').onchange=e=>{
-      if(Object.keys(algo.parameters||{}).length&&!window.confirm('Change algorithm and replace the current controller parameters with the new defaults?')){
+      if(Object.keys(algo.parameters||{}).length&&!window.confirm(
+        'Change from '+methodLabel(algo.name)+' to '+methodLabel(e.target.value)+'?\n'+
+        'The following settings will be replaced by the new controller defaults. Cancel to keep them.\n'+
+        JSON.stringify(algo.parameters,null,2))){
         e.target.value=algo.name;
         return;
       }
@@ -612,6 +619,7 @@
       if(env.interval_reward)delete algo.parameters.gamma;
       ctx.update({'algorithm.name':algo.name,'algorithm.parameters':structuredClone(algo.parameters)});
       showMethod();showParameters();showDiscount();
+      NetworkEditor.mount(network,ctx,algo);
     };
     control(container,'algorithm.inputs').onchange=e=>{
       if(env.observation_profile&&!window.confirm('Replace the selected fields and history with the native observation?')){
@@ -623,6 +631,7 @@
         fields:['queues','stage','green_age','clearance_remaining','target_stage','remaining_time']}:undefined;
       ctx.update({'algorithm.inputs':algo.inputs,'environment.observation_profile':env.observation_profile});
       showMethod();showObservation();
+      NetworkEditor.refresh(network,ctx.config);
     };
     control(container,'environment.reward').onchange=e=>{
       if((env.reward_parameters||env.interval_reward||env.reward_combination)&&!window.confirm('Change reward and remove the current reward-specific settings?')){
@@ -665,5 +674,6 @@
       find('linkReward').focus({preventScroll:true});
     };
     showMethod();showObservation();showParameters();showReward();
+    NetworkEditor.mount(network,ctx,algo);
   };
 })();

@@ -1,7 +1,8 @@
 /* Deterministic planning only. All saved configurations still pass through the package adapter. */
 'use strict';
 const Study = (() => {
-  const factors = ['environment.decision_s', 'environment.duration_s', 'environment.reward',
+  const networkPath='algorithm.parameters.policy_kwargs.net_arch';
+  const factors = [networkPath, 'environment.decision_s', 'environment.duration_s', 'environment.reward',
     'environment.demand', 'algorithm.inputs', 'training.episodes'];
   const integerFields = new Set(['environment.decision_s', 'environment.duration_s',
     'training.episodes', 'training.checkpoint_every_episodes',
@@ -133,6 +134,19 @@ const Study = (() => {
     expect(Array.isArray(values) && values.length<=5,'comparison.values','Choose at most five alternatives.');
     expect(factors.includes(path) || (path==='' && !values.length),
       'comparison.path','Choose a supported comparison factor.');
+    if(path===networkPath){
+      const stack=v=>Array.isArray(v)&&v.every(n=>Number.isSafeInteger(n)&&n>0);
+      const split=v=>isObject(v)&&Object.keys(v).length>0&&
+        Object.entries(v).every(([k,a])=>['pi','vf'].includes(k)&&stack(a));
+      const shape=v=>JSON.stringify(stack(v)?[v,v]:split(v)?[v.pi??[],v.vf??[]]:null);
+      const seen=new Set([shape(read(draft.config,path))]);
+      for(const [i,v] of values.entries()){
+        expect(stack(v)||split(v),'comparison.values','Variant '+(i+1)+': enter positive whole widths separated by commas, or [] for no hidden layers.');
+        expect(!seen.has(shape(v)),'comparison.values','Variant '+(i+1)+' repeats another shape. Edit its widths or remove it.');
+        seen.add(shape(v));
+      }
+      return;
+    }
     const seen=new Set([read(draft.config,path) ?? (path==='environment.decision_s'?3:undefined)]);
     for (const value of values) {
       try { setting(path,value) } catch (error) { error.path='comparison.values'; throw error }
@@ -141,6 +155,13 @@ const Study = (() => {
     }
   }
   function write(config,path,value) {
+    if(path===networkPath){
+      const parameters=config.algorithm.parameters??={};
+      expect(isObject(parameters)&&(!Object.hasOwn(parameters,'policy_kwargs')||isObject(parameters.policy_kwargs)),
+        'comparison.values','Inspect the imported policy in Controller before comparing hidden layers.');
+      (parameters.policy_kwargs??={}).net_arch=copy(value);
+      return;
+    }
     const keys=path.split('.');
     const field=keys.pop();
     const parent=keys.reduce((obj,key)=>obj?.[key],config);

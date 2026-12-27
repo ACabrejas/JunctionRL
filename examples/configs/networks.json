@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "target": "local",
+  "question": "How do four hidden-layer shapes compare on held-out protected_cross arterial traffic with Tanh fixed?",
+  "metrics": ["mean_queue_vehicles"],
+  "networkArchitectures": [
+    [32, 32],
+    [64, 64],
+    [128, 128],
+    [128, 64, 32]
+  ],
+  "configs": [
+    {
+      "environment": {
+        "kind": "junction",
+        "scenario": "protected_cross",
+        "duration_s": 108,
+        "demand": "arterial",
+        "reward": "queue_sum",
+        "decision_s": 9
+      },
+      "algorithm": {
+        "name": "ppo",
+        "device": "cpu",
+        "inputs": "traffic_v1",
+        "parameters": {
+          "n_steps": 6,
+          "batch_size": 6,
+          "policy_kwargs": {
+            "activation_fn": "tanh"
+          }
+        }
+      },
+      "training": {
+        "episodes": 6,
+        "policy_seeds": [11, 12],
+        "traffic_seeds": [101, 102, 103, 104, 105, 106],
+        "checkpoint_every_episodes": 2,
+        "tensorboard": false
+      },
+      "validation": {
+        "traffic_seeds": [23, 24]
+      },
+      "evaluation": {
+        "traffic_seeds": [25, 26]
+      }
+    }
+  ]
+}

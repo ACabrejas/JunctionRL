@@ -4,6 +4,7 @@ import json
 from math import isfinite
 import re
 
+from ..experiments.architecture import check_checkpoint_architecture
 from ..experiments.evidence import accounting, validate_checkpoint_rows
 from ..experiments.receipts import _OPTIONAL, _REQUIRED
 from ..experiments.reporting import METRICS, validate_history_summary, validate_summary
@@ -133,6 +134,12 @@ def _check_summary(report, config, evaluation, retained):
                 or any(type(policy[field]) is not int or policy[field] != state[field]
                        for field in ("completed_episodes", "decisions"))):
             raise ValueError("Report summary differs from the evaluated checkpoint")
+        if "training_elapsed_s" in policy:
+            elapsed = policy["training_elapsed_s"]
+            if elapsed != state.get("training_elapsed_s") or (elapsed is not None and (
+                type(elapsed) not in (int, float) or elapsed < 0 or not isfinite(elapsed)
+            )):
+                raise ValueError("Reported training time differs from the evaluated checkpoint")
         if "paired_differences" not in policy:
             raise ValueError("Report summary disagrees with raw evaluation rows")
 
@@ -168,6 +175,7 @@ def check_training_evidence(config, prefix, documents, histories, hashes, *, rep
             for checkpoint, completed in history:
                 folder = f"{prefix}policies/{seed}/checkpoints/{checkpoint}/"
                 state = documents[folder + "state.json"]
+                check_checkpoint_architecture(config, state)
                 if "model_sha256" in state and state["model_sha256"] != hashes[folder + "model.zip"]:
                     raise ValueError("Model differs from the saved checkpoint digest")
                 count, decisions = state["completed_episodes"], state["decisions"]

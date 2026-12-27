@@ -24,6 +24,7 @@ pre{overflow:auto;font-size:12px}summary{cursor:pointer}p{max-width:90ch}#legend
 <label>Learner seed<select id="seed"></select></label></div>
 <div class="stats" id="stats"></div><p id="notice"></p></section>
 <section><div class="tag">01 · Policy development</div><h2>Learning through training</h2>
+<h3>Network from the saved configuration</h3><p id="network"></p>
 <p>On a phone, swipe across the plot to inspect the full range. Each line follows one learner. The rolling mean uses the current episode and the preceding episodes in the window. Compare traffic measurements across objectives. Return scales differ by reward.</p>
 <div class="controls"><label>Training measurement<select id="metric"></select></label>
 <label>First episode<input id="first" type="number" min="1" value="1"></label><label>Last episode<input id="last" type="number" min="1"></label>
@@ -34,6 +35,7 @@ pre{overflow:auto;font-size:12px}summary{cursor:pointer}p{max-width:90ch}#legend
 <div class="controls"><label>Outcome<select id="outcome"></select></label><label>Reference<select id="ref"></select></label></div>
 <p>Each point subtracts the reference from the learner on one traffic draw. A controller can record lower in-network loss simply because fewer vehicles enter. Check how many entered and arrived for the same scheduled demand. Arrival-only means exclude unfinished trips.</p>
 <div class="plot" id="paired"></div><div class="plot"><table id="scores"></table></div>
+<p>Training time is the elapsed time recorded through the evaluated checkpoint, in seconds. A dash means the run did not record it. Concurrent learners can overlap in time.</p>
 <p>Each row summarises paired traffic draws for one trained policy. The range is across those draws. Repeated traffic draws do not increase the number of independently trained policies. Loss and waiting stop at the episode boundary.</p>
 <button id="pairs">Paired measurements · CSV</button><button id="saveEval">Save differences · SVG</button></section>
 <section id="validation" hidden><h2>Saved policies on validation traffic</h2>
@@ -126,7 +128,7 @@ function render(){
  points=[['learner','traffic_seed','metric','policy','reference','reference_value','difference',...counts,...counts.map(k=>'reference_'+k)]];
  $('scores').replaceChildren();
  const row=(values,tag='td')=>{const tr=$('scores').insertRow();for(const v of values){const td=document.createElement(tag);td.textContent=v;tr.append(td)}};
- row(['Learner','Pairs','Mean','Reference','Difference','Min Δ','Max Δ','Mean scheduled','Entered · learner / ref','Arrived · learner / ref'],'th');
+ row(['Learner','Training (s)','Pairs','Mean','Reference','Difference','Min Δ','Max Δ','Mean scheduled','Entered · learner / ref','Arrived · learner / ref'],'th');
  const delta=current.map(p=>{
  const base=p.references[ref],ev=p.evaluation,ds=[],a=[],b=[],indices=[];
  ev.traffic_seed.forEach((s,i)=>{
@@ -142,7 +144,7 @@ function render(){
  return values.every(Number.isFinite)?num(avg(values)):'—';
  };
  const both=k=>count(ev,k)+' / '+count(base,k);
- row([label(p),ds.length,...[avg(a),avg(b),avg(d),Math.min(...d),Math.max(...d)].map(num),count(ev,'scheduled'),both('inserted'),both('arrived')]);return ds
+ row([label(p),num(p.resources?.training_elapsed_s),ds.length,...[avg(a),avg(b),avg(d),Math.min(...d),Math.max(...d)].map(num),count(ev,'scheduled'),both('inserted'),both('arrived')]);return ds
  });
  plot('paired',delta,name(metric)+' · difference from '+ref,'Held-out traffic seed',true);
  const checkpoints=current.map(p=>{
@@ -206,7 +208,8 @@ function choose(){
  $('legend').replaceChildren(...current.map((p,i)=>{const s=document.createElement('span');s.textContent=label(p);s.style.borderBottom='3px solid '+seriesColour(i);return s}));
  const resumed=current.filter(p=>p.resume_count);
  if(resumed.length)$('notice').textContent+=' Resumed '+resumed.map(p=>'seed '+p.seed+' ('+p.resume_count+' restarts, '+p.discarded+' discarded prefix decisions)').join(', ')+'. Continuation can differ from uninterrupted training.';
- text('config',JSON.stringify(current.map(({run,seed,config,runtime,checkpoint,resources,resume_count,discarded})=>({run,seed,config,runtime,checkpoint,resources,resume_count,discarded})),null,2));
+ text('network',current[0].network?.summary_text||'No network description was recorded for this run.');
+ text('config',JSON.stringify(current.map(({run,seed,config,network,training_provenance,runtime,checkpoint,resources,resume_count,discarded})=>({run,seed,config,network,training_provenance,runtime,checkpoint,resources,resume_count,discarded})),null,2));
  render()
 }
 for(const id of ['algo','experiment','scenario','reward','hold','seed'])$(id).onchange=choose;

@@ -1,5 +1,7 @@
 """Summarize raw held-out measurements as paired descriptive differences."""
 
+from copy import deepcopy
+import json
 from statistics import mean
 
 from .evidence import accounting
@@ -14,6 +16,18 @@ METRICS = (
     "vehicle_time_loss_s", "vehicle_wait_s", "stops", "teleports", "colliding_vehicles",
     "blocked_internal_link_seconds",
 )
+
+
+def network_summary(config):
+    """Describe the saved configuration without opening a model or executing policy code."""
+    from .architecture import architecture_settings
+    from .network_preview import network_preview
+
+    algorithm = config["algorithm"]
+    requested = deepcopy(algorithm.get("parameters", {}).get("policy_kwargs", {}))
+    preview = network_preview(config)
+    effective = architecture_settings(algorithm) if preview["exact"] else None
+    return dict(preview, requested=requested, effective=effective)
 
 
 def _service(metrics):
@@ -109,6 +123,9 @@ def validate_summary(config, evaluation, output):
     if output.get("evidence_version") == 1:
         if output["service_by_draw"] != service_by_draw(pairs) or output["independent_learner_seeds"] != len(learners):
             raise ValueError("Reported traffic service or learner count differs from raw evidence")
+    if "network" in output and json.dumps(output["network"], sort_keys=True) != json.dumps(
+            network_summary(config), sort_keys=True):
+        raise ValueError("Reported network differs from the run definition")
     protocol = evaluation.get("evaluation_protocol", {})
     if (output.get("evaluation_protocol", {}) != protocol
             or output.get("dropout_by_draw", []) != dropout_by_draw(pairs)):
@@ -165,6 +182,7 @@ def report(run):
                 raise ValueError("The checkpoints changed. Run evaluate again before report.")
             summaries.append({
                 "policy_seed": policy_seed, "checkpoint": path.name,
+                "training_elapsed_s": policy["resources"].get("training_elapsed_s"),
                 "completed_episodes": state["completed_episodes"], "decisions": state["decisions"],
                 "native_update_counter": state.get("optimizer_updates"),
                 "overshoot_episodes": state["overshoot_episodes"],
@@ -181,6 +199,8 @@ def report(run):
             "evidence_version": 1,
             "environment": config["environment"],
             "algorithm": config["algorithm"]["name"],
+            "network": policies[0]["network"],
+            "training_provenance": policies[0]["training_provenance"],
             "requested_episodes": config["training"]["episodes"],
             # Retained for 0.3 readers. This boolean carries no scientific judgement.
             "all_policies_at_least_1500_episodes": all(item["completed_episodes"] >= 1500 for item in summaries),
@@ -224,6 +244,7 @@ def _summary(run, config, policies, output, comparison=()):
              "no in-network loss. A lower loss can accompany fewer admissions or arrivals.",
              "Each learner saw the same evaluation draws. Repeated draws measure traffic variability "
              "within a learner. Independent training seeds measure variation between learners.",
+             "## Network from the saved configuration", output["network"]["summary_text"],
              "## Service at the episode boundary"]
     table = ["| Traffic seed | Controller | Scheduled | Entered | Arrived | Never entered | Entered without arrival | Mean queue (vehicles) | In-network loss (vehicle-seconds) |",
              "|---:|:---|---:|---:|---:|---:|---:|---:|---:|"]

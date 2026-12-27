@@ -56,6 +56,50 @@ Hover over a **?** or move keyboard focus to it for help. Activate it to keep th
 
 In **Controller → Advanced parameters**, the box shows the value saved in this draft. Clear it to restore the algorithm default. The quick demo uses six rollout decisions and a batch size of six, while JunctionRL defaults for PPO are 128 and 32. In **Study budget**, **Go to setting** opens the field mentioned in a warning.
 
+### Design a neural network and compare architectures
+
+Open **Controller → Neural network** to inspect or edit the policy network without writing YAML. Every draft starts on **Algorithm default** with a live diagram and an expandable accessible text equivalent (**Network in words and how parameters are counted**) showing the encoded input width, hidden layers, recurrent memory or specialised heads where supported, fixed action outputs, and the total unique trainable parameter count (counting shared parameters once and excluding frozen target copies). Previewing never touches seeds or training state.
+
+![Workbench Controller → Neural network showing Algorithm default for PPO on protected_cross (33 encoded inputs, 64 → 64 Actor and Value branches, 13,257 trainable parameters, Provider default · Tanh, and Customize layers / Advanced network options / Use network defaults)](gui/network-default.png)
+
+- **Architecture preset.** Choose **Algorithm default**, **Small (32 × 32)**, **Medium (64 × 64)**, **Large (128 × 128)**, **Deep (128 × 64 × 32)**, or **Custom**. Presets change hidden widths (`net_arch`) only and make no claim about control performance. Selecting **Algorithm default** resets hidden widths only; editing any layer switches the preset to **Custom**.
+- **Customize layers.** Edit positive integer **Units** per hidden layer in input-to-output order with **Add layer**, **Move up**, **Move down**, and **Remove**, or leave an empty stack `[]` where desired. Input and output sizes follow from the observation encoder and junction/corridor controller and stay separate from hidden widths.
+- **Actor and value branches.** For the five on-policy actor–critic learners (`ppo`, `a2c`, `trpo`, `maskable_ppo`, `recurrent_ppo`), **Match hidden widths** edits equal **Actor · chooses actions** and **Value · estimates future return** widths without implying shared weights. Unchecking it reveals independent **Actor** and **Value** lists; relinking unequal lists prompts **Confirm matching widths** so you choose which list to copy. All other learners (including `discrete_sac`, whose actor and twin critics keep independent weights) use a single hidden-width list.
+
+![Workbench Controller → Neural network with Match hidden widths unchecked, showing independent Actor (128 → 64) and Value (96 → 128) layer editors and 28,937 trainable parameters](gui/network-split.png)
+
+- **Activation and Advanced network options.** Choose **Activation** (`Provider default`, `ReLU`, `Leaky ReLU`, `Tanh`, `ELU`, `GELU`, `SiLU`) for dense hidden layers (output heads and recurrent gates stay fixed). Open **Advanced network options** to set **Orthogonal initialisation** (`ortho_init`) on the five on-policy learners, and **Hidden state size** (`lstm_hidden_size`) and **Recurrent layers** (`n_lstm_layers`) on `recurrent_ppo` separately from dense layers. **Use network defaults** explicitly clears all five architecture fields (`net_arch`, `activation_fn`, `ortho_init`, `lstm_hidden_size`, `n_lstm_layers`) while preserving unrelated `policy_kwargs` such as `n_quantiles`. Valid imported custom structures outside the standard MLP form stay inspectable and exportable without silent conversion, with unknown defaults or counts labelled honestly.
+
+![Workbench Controller → Neural network with Advanced network options open for a recurrent learner, showing Orthogonal initialisation, Hidden state size, Recurrent layers, and Use network defaults](gui/network-recurrent.png)
+
+On narrow viewports (down to 320 CSS px) and at 200% zoom, the live diagram stacks vertically without horizontal overflow while keeping **Network in words and how parameters are counted** directly accessible:
+
+![Narrow-viewport stacked neural network preview showing 25,801 trainable parameters for 128 → 64 Actor and Value branches and expandable text summary](gui/network-mobile.png)
+
+- **Matched comparisons via Study → Network architecture.** Open **Study → Compare one factor**, set **Setting to compare** to **Network architecture**, and either add shapes manually (**Add shape** / **Add actor and value shape**) or select **Compare four shapes with Tanh → Apply four shapes** to set `32 → 32`, `64 → 64`, `128 → 128`, and `128 → 64 → 32` with `Tanh` held constant (matching [examples/configs/networks.json](../examples/configs/networks.json)). On `protected_cross` with `traffic_v1` (33 encoded inputs, 8 actions), the verified unique trainable parameter counts are **4,585**, **13,257**, **42,889**, and **29,673** respectively.
+
+![Workbench Study → Compare one factor set to Network architecture with Compare four shapes with Tanh, showing 32 → 32 (4,585), 64 → 64 (13,257), 128 → 128 (42,889), and 128 → 64 → 32 (29,673) trainable parameters](gui/network-study.png)
+
+**Review & jobs** displays the exact per-variant shapes, differences, and unique trainable parameter counts alongside the shared scenario, controller, and seed schedule before approval. A common learner seed keeps seed ordering matched across variants without producing identical initial weights for different shapes.
+
+![Workbench Review & jobs for the four-shape Tanh PPO study showing per-variant trainable parameter cards, matched table, and local/export actions](gui/network-review.png)
+
+In **Results**, JunctionRL displays trainable parameter count, elapsed training time, held-out physical traffic outcomes, and learning curves together while keeping multi-seed variability separate from single-learner views. The three captures below come from a bounded three-episode synthetic verification run (`protected_cross`, two learner seeds `11, 12`, two held-out draws) and illustrate the interface rather than an algorithm ranking:
+
+- **All learners (two seeds per shape, showing observed ranges):** Opening the full eight-run matched study in **Results** shows the mean and observed range across learner seeds `11, 12` for elapsed training time, time loss, arrivals, admissions, and scheduled vehicles alongside each shape's unique trainable parameter count.
+
+![Workbench Results showing all eight learners (two seeds 11 and 12 per shape) from a bounded three-episode synthetic matched four-shape Tanh PPO study, displaying trainable parameters, elapsed training time, held-out time loss, arrivals, admissions, scheduled vehicles, and observed ranges](gui/network-results.png)
+
+- **One illustrative learner per shape with learning curves:** Selecting one learner per shape (`Learner seeds · 12`) in **Compare** pairs the four shapes with **Learning curves** (`Training` / `Validation`, `Raw values`). As the footer notes, one learner per setting is descriptive only and cannot establish training variability.
+
+![Workbench Compare showing one illustrative learner per shape (seed 12) from the bounded three-episode synthetic study paired with raw training learning curves](gui/network-compare.png)
+
+- **Single run inspection:** Opening one run (`32 → 32`, `Learner seed 12`) shows the saved network summary (`4,585 trainable parameters`, `1.27 s elapsed training`) under **Training evidence** above **Final evaluation** (matched against Fixed and Queue baselines), **Unfinished trips and safety**, and **Score saved checkpoints**.
+
+![Workbench Results single-run view for one 32 → 32 PPO learner (seed 12) from the bounded three-episode synthetic study, showing Training evidence network summary, elapsed time, Final evaluation, Unfinished trips and safety, and Score saved checkpoints](gui/network-learner.png)
+
+When exporting held-out comparisons with **Export CSV ↓**, JunctionRL keeps all existing columns in order and appends five network-provenance and timing columns (`requested_policy_kwargs_json`, `effective_net_arch_json`, `effective_activation_fn`, `total_trainable_parameters`, `training_elapsed_s`) so exported tables preserve architecture identity beyond transient `Config A`–`Config D` labels.
+
 In **Study**, enter 6 as the alternative decision interval. At the same horizon, the two intervals schedule 12 and 18 requests per episode. To repeat the study with more learners enter 11, 12, 13. Name the draft and choose **Save draft**. Return through **Studies → Edit draft** in the same workspace. If the link has no matching source, reopen the original results. The Workbench will ask you to choose explicitly if the draft is unavailable. Accepting a proposed edit updates the draft only.
 
 ## 2. Verify the inputs and start

@@ -9,7 +9,7 @@ window.Designer=(()=>{
   const key=s=>'junctionrl:studio:1:'+s.source;
   function sourceConfig(){
     const config=clone(run.config);
-    config.algorithm.inputs??='raw';
+    if(!run.template)config.algorithm.inputs??='raw';
     return config;
   }
   const post=async(url,data,{optional=false,signal}={})=>{
@@ -365,6 +365,8 @@ window.Designer=(()=>{
       },Object.keys(changes).join('|'));
     };
     const api={draft:d,config:d.config,run,caps:session.caps,update,requestReview,change:(k,v)=>update({[k]:v}),
+      networkPreview:config=>post('/network-preview',{config}),
+      networkChange:(k,v)=>{e.lastField=null;update({[k]:v})},
       checked:()=>e.lastCheck?.stamp===fingerprint(d)?e.lastCheck.result:null,
       savedSeedStudies,draftForSeeds,
       checkSeeds:(draft,signal)=>validate(draft,signal,{seedsOnly:true}),
@@ -562,6 +564,12 @@ window.Designer=(()=>{
   function repair(issue,config){
     const {message}=issue;
     const env=config.environment;
+    if(issue.path.startsWith('algorithm.parameters.policy_kwargs')){
+      const layer=issue.path.match(/net_arch(?:\.(pi|vf))?\.(\d+)$/);
+      if(layer)return {...issue,message:(layer[1]==='pi'?'Actor ':layer[1]==='vf'?'Value ':'')+
+        'layer '+(+layer[2]+1)+' needs a whole number of units above zero. Enter a width or remove this layer.'};
+      return {...issue,message:message+' Check Controller → Neural network. For a read-only import, correct the original file and import it again.'};
+    }
     if(message.startsWith('reference_controllers requires')){
       const ids=Object.keys(config.evaluation.reference_controllers??{});
       const label=ids.map(Planner.referenceName).join(', ');
@@ -644,6 +652,9 @@ window.Designer=(()=>{
         result.variants=variants.map((v,i)=>({...v,config:rows[i].config}));
         if(!d.seedPolicy||d.seedPolicy.mode==='explicit')window.Portable?.checkSeeds(d.config,result.variants);
         if(seedsOnly)return result;
+        result.networks=rows.map(row=>row.network);
+        if(d.comparison.path==='algorithm.parameters.policy_kwargs.net_arch'&&result.networks.length>1)
+          Planner.checkNetworkShapes(result.networks);
         if(rows.every(row=>row.exposure))result.exposure=rows.map(row=>row.exposure);
         for(const [i,v] of result.variants.entries()){
           if(result.variants.slice(0,i).some(prev=>Study.diff(prev.config,v.config).length===0))
@@ -755,6 +766,10 @@ window.Designer=(()=>{
   function control(path){
     const elements=[...document.querySelectorAll('#studio [data-field]')].filter(el=>!el.disabled);
     const exact=key=>elements.find(el=>el.dataset.field===key);
+    if(path==='comparison.values'){
+      const invalid=$('#networkChoices [data-widths][aria-invalid=true]');
+      if(invalid)return invalid;
+    }
     if(exact(path))return exact(path);
     if(path.startsWith('seedPolicy'))return exact('seedPolicy.mode')||$('#d-seeds-title');
     if(path.startsWith('validation.history'))return exact('validation.history.mode');
@@ -763,6 +778,8 @@ window.Designer=(()=>{
       return exact('environment.interval_reward.discount_s');
     if(path.startsWith('environment.reward')||path==='environment.interval_reward')
       return exact('environment.reward')||$('.vj-linkReward:not([hidden])');
+    if(path.startsWith('algorithm.parameters.policy_kwargs'))
+      return $('#networkEditor input:invalid')||$('#networkOriginal')||$('#networkPreset');
     if(path.startsWith('algorithm.parameters'))return $('.vj-advanced summary');
     if(path==='environment.observation_profile')return exact('algorithm.inputs');
     if(path==='training.recording')return exact('training.recording.profile');
@@ -1057,6 +1074,30 @@ window.Designer=(()=>{
     a.href=url;a.download='junctionrl-'+name+(plain?'.txt':'.json');a.click();
     setTimeout(()=>URL.revokeObjectURL(url),5000);
   }
+  function inspectRejectedNetwork(data,file,message){
+    const settings=[data,...(Array.isArray(data?.variants)?data.variants:[])].flatMap((row,index)=>{
+      const params=row?.config?.algorithm?.parameters;
+      return params&&Object.hasOwn(params,'policy_kwargs')?
+        [{source:index?'Variant '+index:'Draft',policy_kwargs:params.policy_kwargs}]:[];
+    });
+    if(!settings.length)return;
+    const dialog=document.createElement('dialog');
+    dialog.className='d-network-import';
+    dialog.setAttribute('aria-labelledby','d-import-issue');
+    dialog.innerHTML=`<h2 id="d-import-issue">Import stopped</h2>
+      <p role="alert"></p><p>Your current draft is unchanged. Check the original settings below, correct the source file and import again.
+      For a portable definition, export a fresh copy after making corrections in the source draft.</p>
+      <h3>algorithm.parameters.policy_kwargs</h3><pre tabindex="0"></pre>
+      <a download="junctionrl-original.json">Download unchanged file</a>
+      <form method="dialog"><button autofocus>Close</button></form>`;
+    dialog.querySelector('p').textContent=message;
+    dialog.querySelector('pre').textContent=JSON.stringify(settings,null,2);
+    const url=URL.createObjectURL(file);
+    dialog.querySelector('a').href=url;
+    dialog.onclose=()=>{URL.revokeObjectURL(url);dialog.remove()};
+    document.body.append(dialog);
+    dialog.showModal();
+  }
   function pickFile(callback,onError=err=>notify(err.message)){
     const owner=current();
     const input=document.createElement('input');
@@ -1069,7 +1110,11 @@ window.Designer=(()=>{
         let data;
         try{data=JSON.parse((await file.text()).replace(/^\uFEFF/,''))}
         catch(error){if(error instanceof SyntaxError)throw Error('This file is not valid JSON. Export a fresh file or correct its JSON and try again.');throw error}
-        await callback(data);
+        try{await callback(data)}
+        catch(error){
+          if(active&&owner===current())inspectRejectedNetwork(data,file,error.message);
+          throw error;
+        }
       }catch(err){onError(err)}
     };
     input.click();

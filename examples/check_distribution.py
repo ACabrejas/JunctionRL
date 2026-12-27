@@ -9,10 +9,13 @@ import zipfile
 
 
 PACKAGE_FILES = {
+    "junctionrl/experiments/architecture.py",
     "junctionrl/experiments/dashboard.html",
+    "junctionrl/experiments/network_preview.py",
     "junctionrl/online.py",
     "junctionrl/study.py",
     "junctionrl/study_catalog.py",
+    "junctionrl/study_network.py",
     "junctionrl/study_results.py",
     "junctionrl/deployment/budget.py",
     "junctionrl/deployment/evidence.py",
@@ -107,6 +110,7 @@ def check(directory):
             "docs/gui/overview.png",
             "docs/install.md",
             "docs/reward-reference.md",
+            "examples/configs/networks.json",
             "examples/configs/recorded-junction.yaml",
             "examples/films/__main__.py",
             "examples/verify_container.py",

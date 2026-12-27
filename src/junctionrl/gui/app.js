@@ -211,6 +211,9 @@ function overview(){
   ${scoreSource?'<button type="button" id="showCheckpointScoring">Score saved checkpoints ↓</button>':''}</div></div>
   <section class="box">
     <h2>Training evidence</h2>
+    ${run.network?`<p>Network from saved settings · ${esc(Planner.networkLabel(run.network,run.config))}
+      ${run.network.exact?' · '+count(run.network.total_trainable_parameters)+' trainable parameters':' · '+esc(run.network.reason||'Parameter count unknown')}
+      ${Number.isFinite(run.training_elapsed_s)?' · '+esc(run.training_elapsed_s.toLocaleString())+' s elapsed training':''}</p>`:''}
     <p>${run.training.length} committed episodes of ${esc(run.config?.training?.episodes??'unknown')} planned ·
        ${count(run.learner.decisions)} committed decisions · one learner shown
        ${Number.isSafeInteger(run.learner.optimizer_updates)?' · '+count(run.learner.optimizer_updates)+' optimiser updates':''}.</p>

@@ -38,10 +38,12 @@ def preview_variants(configs, policy=None):
         path = next((f"seedPolicy.{key}" for key in ("repeat_every", "learners", "evaluation", "validation")
                      if f"seedPolicy.{key}" in message), "seedPolicy.mode")
         return [dict(config=None, errors=[dict(path=path, message=message)], warnings=[]) for _ in configs]
+    from ..experiments.network_preview import network_preview
     rows = [validate_config(config) for config in resolved]
     for row in rows:
         if not row["errors"]:
             row["exposure"] = exposure(row["config"])
+            row["network"] = network_preview(row["config"])
     return rows
 
 

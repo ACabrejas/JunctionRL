@@ -16,7 +16,7 @@ The ordinary Workbench starts disconnected. `--batch-live` remains available for
 
 ## Prepare a bundle
 
-For offline export, install `junctionrl[deploy]==0.6.4` in the planning environment. The worker checks the exact release recorded in `plan.json`. Install `junctionrl[experiment]==0.6.4` on the worker for CPU training, or `junctionrl[advanced]==0.6.4` when the plan requires `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
+For offline export, install `junctionrl[deploy]==0.6.5` in the planning environment. The worker checks the exact release recorded in `plan.json`. Install `junctionrl[experiment]==0.6.5` on the worker for CPU training, or `junctionrl[advanced]==0.6.5` when the plan requires `advanced`. Custom Python registrations must already be available to the worker. The supplied recipes assume built-in methods.
 
 From a source checkout with the installed commands, prepare separate bundles for the two matched variants.
 
@@ -38,6 +38,14 @@ print(files["plan.json"])
 ```
 
 One training variant runs train, validate-checkpoints, evaluate and report in order in the same `results` directory. Training defaults to one worker. Batch accepts `--workers N` up to the smaller of eight and the learner count. This parallelises independent learner seeds on one VM. Slurm training stays serial. The matched examples use learner seeds 11, 12 and 13, training traffic 101 through 106, validation 23 and evaluation 24 and 25. Check the ordered lists in both plans and again in the returned manifests.
+
+### Export a network comparison
+
+For **Study → Network architecture**, resolve the design once. See the [study guide](study.md) and `examples/configs/networks.json`. Export each selected variant separately for Batch or Slurm. For example, hold Tanh fixed and compare widths `[32, 32]`, `[64, 64]`, `[128, 128]` and `[128, 64, 32]`. The study request's `networkArchitectures` list belongs to study preview. The deployment exporter takes one training configuration at a time. Keep the resolved definition and record the one-based slot with each bundle. Use a fresh output directory for each slot.
+
+Compare `config.yaml` with `plan.json` → `resolved`. Check the ordered widths in `algorithm.parameters.policy_kwargs.net_arch`, including separate `pi` and `vf` stacks when used. Verify `activation_fn`, initialisation, recurrent settings, encoding, optimiser, seeds and schedules. The explicit training plan's `network` preview describes the selected learner. An omitted width override keeps the provider default. Leave unknown custom settings intact and investigate an unavailable count before estimating costs.
+
+Equal simulated work can require different wall times and checkpoint sizes. Review one gross estimate per Batch attempt. A quote or approval for one shape cannot authorise another. Variants of the same definition share the investigation allowance. Changing the design or re-previewing settings with a new package version changes the definition ID. Reconcile earlier commitments separately and keep the original journals. Use the [matching worker release](batch-worker.md) for new plans.
 
 ### Review seeds and scoring work
 
@@ -214,6 +222,8 @@ After verification, match the bucket, attempt, `archive`, `archive_size` in byte
 Discovery accepts at most 100 matching objects. The operator checks known size, generation, free space and received length. The download timeout is 120 seconds plus one second per started decimal MB, up to 1,120 seconds. A full 1 GB needs over 7.1 Mbit/s sustained, plus margin for overhead. Allow further time for verification. An interrupted transfer restarts from the beginning and can incur repeat charges. For each direct Python retry, use the same attempt and generation with a new destination path under an existing local directory. Let the operator create the destination. Preserve the previous directory even if it appears empty. Limits per archive are 1 GB compressed, 4 GB expanded including tar headers and padding, 100,000 members and 64 MiB of parsed result metadata. Track aggregate storage separately. For larger studies, plan a split before submission or arrange a separate reviewed transfer.
 
 Keep the remote copy until you have checked a trusted local copy. File presence alone cannot establish that an episode is readable or that a model loads. Open the report, run [the report check](reports.md) and [inspect the recorded episodes](collection.md). If you need to reuse a model, check it in a compatible environment with the original package version. Only load models from a source you trust.
+
+For a network comparison, check the reported shape and trainable count against the selected slot. The verifier checks declared checkpoint architecture and report network fields against the reviewed configuration. It also checks reported training time against the evaluated checkpoint. Older archives can omit these fields. Training time excludes other billable phases, so use the provider record for cost reconciliation.
 
 For a training archive with explicit validation history, verify `checkpoint-validation.json` against the selected checkpoints and validation seeds. Keep the original archive. Workbench imports evidence without the executable models. Retrospective scoring needs a separate trusted local run with its saved models and explicit approval. Supplemental scores do not replace the approved report.
 

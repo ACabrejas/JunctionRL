@@ -276,3 +276,7 @@
   #studio .d-pair.d-study-fields>div>:is(input,select){grid-row:3;grid-column:1/-1;margin-top:0}
   #studio .d-study-fields>div>.d-error{grid-row:4;grid-column:1/-1;margin-top:0}
 }
+.d-network-import{width:min(42rem,92vw);max-height:88dvh;overflow:auto;overflow-wrap:anywhere;padding:1.4rem;border:1px solid #bccdd6;border-radius:12px;color:#153246}
+.d-network-import::backdrop{background:#0a243977}
+.d-network-import pre{white-space:pre-wrap;padding:1rem;background:#eef4f7;max-height:32dvh;overflow:auto}
+.d-network-import form{margin-top:1rem}

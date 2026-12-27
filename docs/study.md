@@ -30,7 +30,17 @@ plan = study.preview(workspace, request)
 print(plan["studyId"], plan["workload"], plan["reasons"])
 ~~~
 
-A request requires `schemaVersion` 1, `target` set to `"local"`, one to six ordered `configs` and a nonempty list of distinct held-out `metrics`. The optional `question` records the research aim. Use `kinds` to check scenario, algorithm, reward and metric combinations. Check `observations`, `rewardOptions`, `dependencies` and `constraints`. A reward available during training may lack a corresponding held-out measurement. Ask the researcher before substituting a measurement or changing the design.
+A request requires `schemaVersion` 1, `target` set to `"local"`, one to six ordered `configs` and a nonempty list of distinct held-out `metrics`. The optional `question` records the research aim. Use `kinds` to check scenario, algorithm, reward and metric combinations. Check `observations`, `rewardOptions`, `networkCapabilities`, `dependencies` and `constraints`. A reward available during training may lack a corresponding held-out measurement. Ask the researcher before substituting a measurement or changing the design.
+
+### Compare neural network architectures (`networkArchitectures`)
+
+To run a matched architecture comparison from the CLI or Python without duplicating a base configuration, supply **one** base object in `configs` **without** `policy_kwargs.net_arch` together with the optional top-level `networkArchitectures` list containing every candidate width list (including the baseline). JunctionRL expands those shapes into ordered variants before resolving seeds and checks that every other normalised field matches. See [examples/configs/networks.json](../examples/configs/networks.json) for a ready-to-preview four-shape PPO comparison (`[32, 32]`, `[64, 64]`, `[128, 128]`, `[128, 64, 32]`) holding `policy_kwargs.activation_fn: "tanh"` constant (unique trainable parameter counts on `protected_cross` `traffic_v1`: `4,585`, `13,257`, `42,889`, and `29,673`):
+
+~~~sh
+junctionrl study preview --workspace my-workspace --request examples/configs/networks.json
+~~~
+
+Preview plans and study results include top-level `networks` (an ordered list of `network_preview(config)` dicts, or `null` for missing results) and `matchedArchitectures` (requiring exact normalised config equality outside `net_arch`, distinct effective shapes, and verified pairs in Results; no other configuration difference is silently treated as matched). In study results, each learner under `variants[].training[]` also exposes `trainingElapsedSeconds` and `trainingReturns` (when retained, at most 100 evenly spaced unsmoothed episode/value samples including endpoints; full unsmoothed curves remain in the run dashboard). A common `policy_seeds` list keeps seed ordering consistent across variants, but does not produce identical initial weights across different layer shapes. Read parameter count, elapsed training time, physical traffic outcomes, and learning curves together; single-learner comparisons are descriptive only, and variability requires multiple independent learner repeats. JunctionRL performs no automatic architecture search or winner promotion.
 
 Start each variant from a fresh copy of `template`. Replace the algorithm's parameters with its own catalogue defaults when changing methods. Keep identical ordered policy seeds and training, validation and evaluation traffic seed lists across variants. The three traffic lists must be disjoint. For example, PPO and DQN at each of three demands with five policy seeds make six variants and 30 learners. Pair methods only within comparable conditions.
 

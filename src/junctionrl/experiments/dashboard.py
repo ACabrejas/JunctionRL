@@ -76,8 +76,14 @@ def _measured(metrics):
 
 
 def read_run(path):
+    from .architecture import check_checkpoint_architecture
+    from .reporting import history_summary, network_summary
+
     document = manifest(path)
     config = document["config"]
+    network = network_summary(config)
+    provenance = dict(packages=document.get("runtime", {}).get("packages", {}),
+                      source_revision=document.get("source_revision"))
     result = read_json(path / "evaluation.json")
     if "evaluation" in config:
         validate_measurements(config, "evaluation", result)
@@ -90,6 +96,7 @@ def read_run(path):
         checkpoint, state = latest_checkpoint(directory)
         if not checkpoint or result["checkpoints"][str(seed)] != checkpoint.name:
             raise ValueError("Re-evaluate after updating checkpoints")
+        check_checkpoint_architecture(config, state)
         diag = directory / "diagnostics.jsonl"
         logs = []
         if diag.exists():
@@ -106,6 +113,7 @@ def read_run(path):
         policy = dict(run=path.resolve().name, resume_count=state.get("resume_count", 0),
                    discarded=state.get("discarded_decisions_on_resume", 0),
                    algorithm=config["algorithm"]["name"], seed=seed, scenario=env["scenario"],
+                   network=network, training_provenance=provenance,
                    reward=env.get("interval_reward", {}).get("objective", env.get("reward", "default")),
                    hold=env.get("decision_s"), checkpoint=checkpoint.name, training=columns(history),
                    checkpoints=validation.get(seed, []),
@@ -113,7 +121,6 @@ def read_run(path):
                    diagnostics=columns(logs), evaluation=columns(held), references=references,
                    config=config, runtime=result.get("runtime", {}))
         if "history" in config.get("validation", {}):
-            from .reporting import history_summary
             policy["validation_history"] = history_summary(policy["checkpoints"], len(retained[seed]))
         yield policy
 

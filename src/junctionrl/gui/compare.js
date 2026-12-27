@@ -274,7 +274,8 @@ const Comparison = (() => {
     const rows=[['run','source_id','algorithm','learner_seed','checkpoint','phase','traffic_seed','scenario','demand',
       'horizon_s','decision_s','metric','unit','learner','reference','reference_value','learner_minus_reference',
       'arrived','inserted','scheduled','status','cautions','source_file','selection_config','reference_source_id','reference_learner_seed','fixed_value','queue_value','finding_scope','routes_sha256','route_check',
-      'not_inserted','inserted_without_arrival','teleports','colliding_vehicles','reference_scheduled','reference_inserted','reference_arrived']];
+      'not_inserted','inserted_without_arrival','teleports','colliding_vehicles','reference_scheduled','reference_inserted','reference_arrived',
+      'requested_policy_kwargs_json','effective_net_arch_json','effective_activation_fn','total_trainable_parameters','training_elapsed_s']];
     for(const k of seed===null?model.seeds:[seed]){
       for(const row of aggregate(model,metric,ref,k)){
         const r=row.group.run,env=r.config?.environment||{};
@@ -289,7 +290,11 @@ const Comparison = (() => {
           base.name,row.baseline,row.delta,row.arrived,row.inserted,row.scheduled,status,[...messages,...scoped].join(' | '),'evaluation.json',row.group.configId,
           model.groups[Number(ref)]?.run.source,model.groups[Number(ref)]?.run.learner.seed,verified('fixed'),verified('queue'),scoped.length?scope:'',
           draw?.routes_sha256,!model.paired?'Pairing unavailable':model.unverified.includes(k)?'Unverified':'Matched',
-          row.notInserted,row.unfinished,row.teleports,row.collisions,control?.scheduled,control?.inserted,control?.arrived]);
+          row.notInserted,row.unfinished,row.teleports,row.collisions,control?.scheduled,control?.inserted,control?.arrived,
+          JSON.stringify(r.config?.algorithm?.parameters?.policy_kwargs),
+          r.network?.net_arch==null?'':JSON.stringify(r.network.net_arch),r.network?.activation_fn,
+          r.network?.exact&&Number.isSafeInteger(r.network.total_trainable_parameters)?r.network.total_trainable_parameters:null,
+          Number.isFinite(r.training_elapsed_s)&&r.training_elapsed_s>=0?r.training_elapsed_s:null]);
       }
     }
     return rows.map(row=>row.map(quote).join(',')).join('\r\n')+'\r\n';
@@ -297,6 +302,68 @@ const Comparison = (() => {
   return {findings,tradePoints,axis,assess,aggregate,differences,spread,csv,metrics,reference,palette,number,display};
 })();
 if(typeof module!=='undefined')module.exports=Comparison;
+
+// A learner contributes one mean over its own complete set of held-out draws.
+// Grouped rows are descriptive. They never choose a checkpoint or a winner.
+if(typeof window!=='undefined')window.networkResults=function networkResults(runs,selection=null){
+  if(!window.Planner||runs.length<2||!runs.some(r=>r.network))return '';
+  const {networkLabel,networkCount,shapeKey,networkSettings}=window.Planner;
+  const model=selection??Comparison.assess(runs);
+  const {configurations:arms,paired,unverified}=model;
+  const first=arm=>runs[arm.indices[0]];
+  const shapes=arms.map(arm=>shapeKey(first(arm).network?.net_arch));
+  if(new Set(shapes).size<2&&!runs.some(r=>r.config?.algorithm?.parameters?.policy_kwargs?.net_arch!=null))return '';
+  const controls=runs.map(({config})=>{
+    const c=structuredClone(config);
+    const p=c?.algorithm?.parameters;
+    if(p?.policy_kwargs){
+      delete p.policy_kwargs.net_arch;
+      if(!Object.keys(p.policy_kwargs).length)delete p.policy_kwargs;
+    }
+    if(p&&!Object.keys(p).length)delete c.algorithm.parameters;
+    return {config:c};
+  });
+  const matched=paired&&!unverified.length&&arms.length>1&&!shapes.includes(null)&&new Set(shapes).size===arms.length&&
+    !Comparison.differences(controls).length&&arms.every(a=>a.seeds.length===a.indices.length&&
+      JSON.stringify(a.seeds)===JSON.stringify(arms[0].seeds))&&runs.every(r=>r.report&&r.network?.exact&&
+        Number.isInteger(r.learner?.episodes)&&r.learner.episodes===runs[0].learner.episodes&&
+        r.learner.episodes>=r.config?.training?.episodes);
+  const outcome=Comparison.aggregate(model,'vehicle_time_loss_s','fixed');
+  function statistic(arm,get){
+    const values=arm.indices.map(get);
+    const episodes=arm.indices.map(i=>runs[i].learner?.episodes);
+    if(!episodes.every(n=>Number.isSafeInteger(n)&&n>0&&n===episodes[0])||
+       arm.indices.length!==arm.seeds.length||values.some(n=>!Number.isFinite(n)||n<0))return 'Unavailable';
+    if(values.length===1)return Comparison.number(values[0]);
+    const total=values.reduce((a,b)=>a+b,0);
+    return Comparison.number(total/values.length)+' <small>Range '+Comparison.number(Math.min(...values))+' – '+Comparison.number(Math.max(...values))+'</small>';
+  }
+  const settings=arms.map(arm=>networkSettings(first(arm).network));
+  const same=settings.every(s=>s===settings[0]);
+  return `<section id="networkResults" class="box network-plan cmp-networks" aria-label="Network architecture">
+    <h2>Network architecture</h2>
+    <p>${matched?'Matched architecture settings · Only hidden widths change. Common seeds do not guarantee identical initial weights.':'Inspect the settings and learner seeds before attributing differences to hidden widths.'}</p>
+    ${same?'<p class="sub">'+esc(settings[0])+'</p>':''}
+    ${!paired?'<p class="d-callout">Traffic means withheld. Open Compare and check the source reports for missing or incompatible evidence.</p>':
+      unverified.length?'<p class="d-callout">Provisional outcomes. Missing route digests prevent verification of identical traffic.</p>':''}
+    <div class="network-grid">${arms.map((arm,i)=>{
+      const {network,config}=first(arm);
+      return `<div><b>Config ${esc(arm.id)}</b>
+        <strong>${esc(networkLabel(network,config))}</strong>
+        <span>Learner seeds · ${esc(arm.seeds.join(', ')||'Unknown')}</span>
+        ${same?'':'<span>'+esc(settings[i])+'</span>'}
+        <span>Trainable parameters<b>${esc(networkCount(network))}</b></span>
+        <span>Elapsed training (s)<b>${statistic(arm,j=>runs[j].training_elapsed_s)}</b></span>
+        <span>Time loss (veh·s)<b>${statistic(arm,j=>outcome[j].actual)}</b></span>
+        <span>Arrivals (vehicles)<b>${statistic(arm,j=>outcome[j].arrived)}</b></span>
+        <span>Admitted (vehicles)<b>${statistic(arm,j=>outcome[j].inserted)}</b></span>
+        <span>Scheduled (vehicles)<b>${statistic(arm,j=>outcome[j].scheduled)}</b></span>
+      </div>`;
+    }).join('')}</div>
+    <p class="sub">Descriptive only. Counts are calculated from saved settings. Training time depends on hardware and load. Traffic values average all held-out draws per learner.${arms.some(a=>a.indices.length>1)?' With distinct repeats, we show the mean and observed range across learners. Repeated seeds or unequal episode counts within a setting suppress its summary.':' One learner per setting cannot establish training variability.'}</p>
+    <p class="sub">Check arrivals before interpreting a lower time loss. ${selection?'Use Learning curves to inspect progress per learner.':'Select two to six runs and choose Compare runs to inspect learning curves.'}</p>
+  </section>`;
+};
 
 if(typeof window!=='undefined')window.renderComparison=function renderComparison(container,runs,openRun){
   const {assess,aggregate,differences,spread,csv,metrics,reference,palette,number,display}=Comparison;
@@ -328,6 +395,7 @@ if(typeof window!=='undefined')window.renderComparison=function renderComparison
   container.innerHTML=`<div class="cmp">
     <nav class="cmp-links" aria-label="Comparison sections">
       <button data-show-coverage>Check sources</button>
+      ${runs.some(r=>r.network)?'<button data-section="networks">Network architecture</button>':''}
       <button data-section="curves">Learning curves</button>
       ${paired?'<button data-section="trade">Trade-offs</button>':''}
       <button data-section="config">Settings · ${diff.length} changed</button>
@@ -356,6 +424,7 @@ if(typeof window!=='undefined')window.renderComparison=function renderComparison
         <div class="cmp-scroll" tabindex="0" role="region" aria-label="Source reports"><table class="cmp-table"><thead><tr><th>Config · learner seed</th><th>Folder</th><th>Checkpoint</th><th>Verified / planned</th><th>Source</th><th>Evidence</th></tr></thead><tbody>${inspection}</tbody></table></div>
       </details>
     </section>
+    ${window.networkResults(runs,model)}
     <div class="cmp-curves"></div>
     ${paired?`<details class="box cmp-trade"><summary>Held-out trade-offs <span>Explore two outcomes</span></summary>
       <div class="cmp-axes"><label>Horizontal axis<select data-trade-x></select></label>
@@ -390,6 +459,7 @@ if(typeof window!=='undefined')window.renderComparison=function renderComparison
     heading.focus({preventScroll:true});
     heading.scrollIntoView({block:'start'});
   });
+  if(!el('.cmp-networks'))el('[data-section=networks]')?.remove();
   if(typeof window.renderCurves!=='function')el('[data-section=curves]').hidden=true;
   const chosen=()=>[el('[data-cmp-metric]').value,el('[data-cmp-ref]').value,
     el('[data-cmp-draw]').value==='all'?null:Number(el('[data-cmp-draw]').value)];

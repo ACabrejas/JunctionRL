@@ -546,6 +546,7 @@ window.Workbench=(()=>{
     const counters=[['','library','Experiments',n],['ready','check','Ready to inspect',ready],['records','decisions','With recordings',recorded],['issues','info','Needs review',n-ready]];
     const select=(label,key,list)=>`<select aria-label="${label}" id="wb-${key}"><option value="">${label}</option>${unique(list.filter(v=>typeof v==='string')).map(v=>'<option value="'+esc(v)+'" '+(filter[key]===v?'selected':'')+'>'+esc(pretty(v))+'</option>').join('')}</select>`;
     view.innerHTML=`<div class="wb-stats">${counters.map(([key,id,label,v])=>`<button data-status="${key}"><span>${icon(id,21)}</span><div><small>${label}</small><b>${v}</b></div></button>`).join('')}</div>
+    ${jobRows&&scoped.length>1?window.networkResults(scoped):''}
     <div id="wb-continuity"></div><section class="wb-library">
       <div class="wb-filters"><label>${icon('inspect',17)}<input type="search" placeholder="Search runs, methods, seeds…" aria-label="Search experiments" id="wb-search" value="${esc(filter.text)}">${read('shortcuts',true)?'<kbd>/</kbd>':''}</label>
         ${select('All junctions','scenario',scoped.map(r=>env(r).scenario))}
@@ -617,7 +618,7 @@ window.Workbench=(()=>{
         const status=complete(r)?tag('Ready'):tag('Review','warning');
         return `<tr class="${chosen.includes(i)?'wb-chosen':''}">
         <td><input type="checkbox" data-pick="${i}" aria-label="Compare ${esc(r.name)}, learner ${esc(r.learner.seed)}" ${chosen.includes(i)?'checked':''} ${ok?'':'disabled'}></td>
-        <td><button class="wb-link" data-open="${i}">${esc(alg(r))}<small>${esc(r.name)} · Seed ${esc(r.learner.seed??'—')}</small></button></td>
+        <td><button class="wb-link" data-open="${i}">${esc(alg(r))}${r.network?'<small>'+esc(Planner.networkLabel(r.network,r.config))+'</small>':''}<small>${esc(r.name)} · Seed ${esc(r.learner.seed??'—')}</small></button></td>
         <td>${esc(pretty(e.scenario))}<small>${esc(pretty(e.demand))} · ${esc(e.duration_s??'—')} s</small></td>
         <td>${esc(r.trainingCount??'—')}<small>${esc(e.decision_s??3)} s clock</small></td>
         <td>${spark(r)}</td><td>${format(loss(r))}<small>veh·s</small></td>

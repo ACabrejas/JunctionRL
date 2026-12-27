@@ -4,6 +4,15 @@ import numpy as np
 import torch
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 
+from .algorithms import BUILTINS
+from .architecture import architecture_settings
+
+
+_ACTIVATION_CLASSES = {
+    "relu": torch.nn.ReLU, "leaky_relu": torch.nn.LeakyReLU, "tanh": torch.nn.Tanh,
+    "elu": torch.nn.ELU, "gelu": torch.nn.GELU, "silu": torch.nn.SiLU,
+}
+
 
 class TrafficFeatures(BaseFeaturesExtractor):
     """Scale numeric features and encode nominal junction stages independently."""
@@ -52,8 +61,13 @@ def model_parameters(config):
     """Old manifests without an input version retain the historical raw mapping."""
     algorithm = config["algorithm"]
     parameters = dict(algorithm["parameters"])
+    if algorithm.get("name") in BUILTINS:
+        architecture_settings(algorithm, environment=config.get("environment"))
+    options = dict(parameters.get("policy_kwargs") or {})
+    if algorithm.get("name") in BUILTINS and "activation_fn" in options:
+        options["activation_fn"] = _ACTIVATION_CLASSES[options["activation_fn"]]
+        parameters["policy_kwargs"] = options
     if algorithm.get("inputs", "raw") == "traffic_v1":
-        options = dict(parameters.get("policy_kwargs") or {})
         if "features_extractor_class" in options or "features_extractor_kwargs" in options:
             raise ValueError("Choose algorithm.inputs: raw to use a custom feature extractor")
         parameters["policy_kwargs"] = dict(options, features_extractor_class=TrafficFeatures,

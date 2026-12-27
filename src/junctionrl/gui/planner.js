@@ -1,12 +1,141 @@
 'use strict';
 window.Planner=(()=>{
+  const networkPath='algorithm.parameters.policy_kwargs.net_arch';
+  function shapeLabel(shape){
+    const stack=a=>a.length?a.join(' → '):'No hidden layers';
+    if(shape==null)return 'Algorithm default';
+    if(Array.isArray(shape)&&shape.every(Number.isInteger))return stack(shape);
+    if(typeof shape==='object'&&(shape.pi||shape.vf)&&[shape.pi??[],shape.vf??[]].every(Array.isArray))
+      return 'Actor '+stack(shape.pi??[])+' · Value '+stack(shape.vf??[]);
+    return JSON.stringify(shape);
+  }
+  function networkLabel(network,config){
+    return shapeLabel(network?.net_arch??at(config,networkPath));
+  }
+  function shapeKey(shape){
+    if(shape==null)return null;
+    return JSON.stringify(Array.isArray(shape)?[shape,shape]:[shape.pi??[],shape.vf??[]]);
+  }
+  function checkNetworkShapes(networks){
+    const seen=new Set();
+    for(const [i,n] of (networks??[]).entries()){
+      const key=shapeKey(n?.net_arch);
+      if(key===null)continue;
+      if(seen.has(key))throw Object.assign(Error('Variant '+i+' repeats the effective widths of another variant or the baseline. Change or remove it.'),{path:'comparison.values'});
+      seen.add(key);
+    }
+  }
+  function networkSettings(n){
+    const activation={relu:'ReLU',leaky_relu:'Leaky ReLU',tanh:'Tanh',silu:'SiLU',elu:'ELU',gelu:'GELU'}[n?.activation_fn];
+    return [activation??'Activation unknown',
+      n?.ortho_init!=null?'Orthogonal initialisation '+(n.ortho_init?'on':'off'):'',
+      n?.recurrent?'LSTM · '+n.recurrent.layers+' × '+n.recurrent.hidden_size:'',
+      n?.input_dim!=null?n.input_dim+' encoded inputs':'',
+      n?.action_space?n.action_space.total_outputs+' action choices':''
+    ].filter(Boolean).join(' · ');
+  }
+  function networkCount(n){
+    return n?.exact&&Number.isSafeInteger(n.total_trainable_parameters)?
+      num(n.total_trainable_parameters):'Unknown · '+(n?.reason||'Open Controller to check the network.');
+  }
+  function networkPlan(variants,networks){
+    if(!networks?.length)return '';
+    const repeated=networks.every(n=>networkSettings(n)===networkSettings(networks[0]));
+    return `<section class="network-plan" aria-label="Network architecture">
+      <h3>Network architecture</h3>
+      ${repeated?`<p>${esc(networkSettings(networks[0]))}</p>`:''}
+      <div class="network-grid">${variants.map(({label,config},i)=>{
+        const n=networks[i];
+        return `<div><b>${esc(label)}</b>
+          <strong>${esc(networkLabel(n,config))}</strong>
+          <span>${at(config,networkPath)==null?'Default widths':'Explicit widths'}</span>
+          <span>Trainable parameters<b>${esc(networkCount(n))}</b></span>
+          ${repeated?'':'<span>'+esc(networkSettings(n))+'</span>'}
+        </div>`;
+      }).join('')}</div>
+      <p class="sub">Calculated per learner. Shared weights count once. Frozen target copies are excluded.${variants.length>1?' Identical learner seeds do not guarantee identical initial weights across shapes.':''}</p>
+    </section>`;
+  }
+  function networkOptions(api){
+    const {draft:d,config,caps}=api;
+    const {values}=d.comparison;
+    const capability=caps.architecture?.[config.algorithm.name];
+    if(!capability||!window.NetworkEditor?.isEditable(caps,config.algorithm))
+      return `<div class="d-callout" data-field="comparison.values" tabindex="-1">This imported network is read-only. Inspect the original settings or edit a copy outside Workbench.
+        <button data-edit="algorithm.name">Inspect Controller</button>
+        ${values.length?'<pre>'+esc(JSON.stringify(values,null,2))+'</pre>':''}</div>`;
+    const text=a=>a.length?a.join(', '):'[]';
+    const input=(i,a,branch='')=>`<label>Variant ${i+1} · ${branch==='pi'?'actor ':branch==='vf'?'value ':''}widths
+      <input data-widths="${i}" data-branch="${branch}" aria-describedby="widthGuide" value="${esc(text(a))}"></label>`;
+    return `<section id="networkChoices" data-field="comparison.values" tabindex="-1" aria-label="Network alternatives">
+      <p class="d-field-hint" id="widthGuide">Enter hidden widths from input to output, separated by commas. Use [] for no hidden layers. Set activation and the baseline in Controller. All variants keep the same training schedule, traffic and learner seeds.</p>
+      ${values.map((a,i)=>`<div class="network-choice">
+        ${Array.isArray(a)?input(i,a):input(i,a.pi??[],'pi')+input(i,a.vf??[],'vf')}
+        <button data-remove-shape="${i}" aria-label="Remove variant ${i+1}">Remove</button></div>`).join('')}
+      <div class="d-actions">
+        ${values.length<5?`<button id="addShape">Add shape</button>
+          ${capability?.split?'<button id="addSplit">Add actor and value shape</button>':''}`:''}
+        ${capability?.activations.includes('tanh')?'<button id="compareShapes" aria-expanded="false" aria-controls="shapeExample">Compare four shapes with Tanh</button>':''}
+      </div>
+      <div class="d-callout" id="shapeExample" hidden>
+        <strong>Replace the baseline widths, activation and all alternatives?</strong>
+        <p>Current widths · ${esc(shapeLabel(at(config,networkPath)))}. Current activation · ${esc(config.algorithm.parameters?.policy_kwargs?.activation_fn??'Provider default')}. ${values.length} alternatives.</p>
+        <p>Use 32 → 32 as the baseline. Compare 64 → 64, 128 → 128 and 128 → 64 → 32. All four use Tanh. Other controller settings stay unchanged.</p>
+        <div class="d-actions"><button id="confirmShapes" class="primary">Apply four shapes</button><button id="cancelShapes">Cancel</button></div>
+      </div>
+    </section>`;
+  }
+  function bindNetworkOptions(container,api,rerender){
+    const box=container.querySelector('#networkChoices');
+    if(!box)return;
+    const add=split=>{
+      const {values}=api.draft.comparison;
+      api.change('comparison.values',[...values,split?{pi:[128,64],vf:[64,64]}:[128,64]]);
+      rerender('[data-widths="'+values.length+'"]');
+    };
+    box.querySelector('#addShape')?.addEventListener('click',()=>add(false));
+    box.querySelector('#addSplit')?.addEventListener('click',()=>add(true));
+    box.querySelectorAll('[data-remove-shape]').forEach(button=>button.onclick=()=>{
+      const {values}=api.draft.comparison;
+      const i=Number(button.dataset.removeShape);
+      api.change('comparison.values',values.filter((_,j)=>i!==j));
+      rerender(values.length===1?'#addShape':'[data-widths="'+Math.min(i,values.length-2)+'"]');
+    });
+    box.querySelectorAll('[data-widths]').forEach(input=>input.oninput=()=>{
+      const next=structuredClone(api.draft.comparison.values);
+      const {widths:i,branch}=input.dataset;
+      const widths=input.value.trim()==='[]'?[]:input.value.split(',').map(s=>/^\s*\d+\s*$/.test(s)&&Number.isSafeInteger(Number(s))?Number(s):s.trim());
+      if(branch)next[i][branch]=widths;
+      else next[i]=widths;
+      input.setAttribute('aria-invalid',String(widths.some(n=>!Number.isSafeInteger(n)||n<1)));
+      api.change('comparison.values',next);
+      container.querySelector('#matrix').textContent='Checking network settings…';
+    });
+    const open=box.querySelector('#compareShapes');
+    if(!open)return;
+    const confirmation=box.querySelector('#shapeExample');
+    const toggle=show=>{
+      open.setAttribute('aria-expanded',String(show));
+      confirmation.hidden=!show;
+      (show?box.querySelector('#cancelShapes'):open).focus();
+    };
+    open.onclick=()=>toggle(confirmation.hidden);
+    box.querySelector('#cancelShapes').onclick=()=>toggle(false);
+    box.querySelector('#confirmShapes').onclick=()=>{
+      const parameters=structuredClone(api.config.algorithm.parameters??{});
+      parameters.policy_kwargs={...parameters.policy_kwargs,activation_fn:'tanh',net_arch:[32,32]};
+      api.update({'algorithm.parameters':parameters,'comparison.values':[[64,64],[128,128],[128,64,32]]});
+      rerender('#compareShapes');
+    };
+  }
   const factors={
     'environment.decision_s':'Decision interval (s)',
     'environment.duration_s':'Episode duration (s)',
     'training.episodes':'Training episodes',
     'environment.reward':'Reward',
     'environment.demand':'Demand',
-    'algorithm.inputs':'Input encoding'
+    'algorithm.inputs':'Input encoding',
+    [networkPath]:'Network architecture'
   };
   const num=n=>Number.isFinite(n)?n.toLocaleString('en-US'):'—';
   const value=v=>v===undefined?'Unset':typeof v==='object'?JSON.stringify(v):String(v);
@@ -387,9 +516,9 @@ window.Planner=(()=>{
       <div class="d-pair">
         <div><label for="factor">Setting to compare</label> ${help('Pick the one setting you want to change between runs.')}
           <select id="factor" data-field="comparison.path">${Object.entries(factors).filter(([k])=>!onBenchmark||k!=='environment.demand'||k===path).map(([k,v])=>'<option value="'+k+'" '+(path===k?'selected':'')+'>'+v+'</option>').join('')}</select></div>
-        <div><b>Baseline</b><div class="d-static">${esc(value(base))}</div></div>
+        <div><b>Baseline</b><div class="d-static">${esc(path===networkPath?shapeLabel(base):value(base))}</div></div>
       </div>
-      ${alternatives?`<fieldset class="d-options" data-field="comparison.values" tabindex="-1"><legend>Alternatives</legend>${[...new Set([...alternatives,...values])].filter(v=>v!==base||values.includes(v)).map(v=>`<label><input type="checkbox" value="${esc(v)}" ${values.includes(v)?'checked':''}> ${esc(v)}${v===base?' (now the baseline)':''}</label>`).join('')}</fieldset>`:
+      ${path===networkPath?networkOptions(api):alternatives?`<fieldset class="d-options" data-field="comparison.values" tabindex="-1"><legend>Alternatives</legend>${[...new Set([...alternatives,...values])].filter(v=>v!==base||values.includes(v)).map(v=>`<label><input type="checkbox" value="${esc(v)}" ${values.includes(v)?'checked':''}> ${esc(v)}${v===base?' (now the baseline)':''}</label>`).join('')}</fieldset>`:
         `<div class="d-alt"><label for="alternatives">Alternative values for ${esc(factors[path]??'selected setting')}</label>
           <p class="d-field-hint" id="hint-alternatives">Enter up to five different whole numbers separated by commas. Each value adds a variant with the same seeds.</p>
           <input data-field="comparison.values" id="alternatives" aria-describedby="hint-alternatives" placeholder="${path==='environment.decision_s'?'e.g. 6, 12':'Enter values'}" value="${esc(values.join(', '))}"></div>`}
@@ -430,6 +559,7 @@ window.Planner=(()=>{
       container.querySelector('#seedAdvanced').open=advanced;
       container.querySelector(selector)?.focus({preventScroll:true});
     };
+    bindNetworkOptions(container,api,rerender);
     bindSeeds(container,api,rerender);
     const checked=api.checked();
     updateSeeds(container.querySelector('#d-seed-preview'),d,checked);
@@ -477,10 +607,10 @@ window.Planner=(()=>{
     const path=d.comparison.path;
     const peak=Math.max(...summary.rows.map(row=>row.steps));
     const showBars=variants.length>1&&summary.rows.every(row=>Number.isFinite(row.steps))&&new Set(summary.rows.map(row=>row.steps)).size>1;
-    return `<div class="scroll" role="region" aria-label="Variant comparison" tabindex="0"><table class="results d-table d-wide"><thead><tr><th>Variant</th><th>${esc(factors[path])}</th><th>Decisions / ep.</th><th>Runs</th><th>Training (s)</th>${timing?'<th>Discount half-life</th><th>Reference interval</th>':''}</tr></thead>
+    return `${path===networkPath?networkPlan(variants,result.networks):''}<div class="scroll" role="region" aria-label="Variant comparison" tabindex="0"><table class="results d-table d-wide"><thead><tr><th>Variant</th><th>${esc(factors[path])}</th><th>Decisions / ep.</th><th>Runs</th><th>Training (s)</th>${timing?'<th>Discount half-life</th><th>Reference interval</th>':''}</tr></thead>
     <tbody>${variants.map((v,i)=>{
       const r=summary.rows[i];
-      return `<tr><td>${esc(v.label)}</td><td><span class="${i?'d-changed':''}">${esc(value(at(v.config,path)))}</span></td><td>${showBars?'<span class="d-meter" aria-hidden="true"><i style="width:'+100*r.steps/peak+'%"></i></span>':''}${num(r.steps)}</td><td>${num(r.runs)}</td><td>${num(r.seconds)}</td>${clocks(i)}</tr>`;
+      return `<tr><td>${esc(v.label)}</td><td><span class="${i?'d-changed':''}">${esc(path===networkPath?networkLabel(result.networks?.[i],v.config):value(at(v.config,path)))}</span></td><td>${showBars?'<span class="d-meter" aria-hidden="true"><i style="width:'+100*r.steps/peak+'%"></i></span>':''}${num(r.steps)}</td><td>${num(r.runs)}</td><td>${num(r.seconds)}</td>${clocks(i)}</tr>`;
     }).join('')}</tbody></table></div>
     <p class="sub d-pad">Shared across variants · ${esc(d.config.environment.scenario)} · ${esc(d.config.algorithm.name.toUpperCase())} · matched seeds${path==='environment.demand'?'':' · '+esc(value(d.config.environment.demand))+' demand'}</p>
     ${variants.length>1&&path==='environment.decision_s'?'<p class="d-callout">Shorter intervals give the learner more action requests in the same simulated time. Discount half-life is the simulated time until a future reward has half its weight, assuming full decision intervals. Reference controllers also receive requests at the interval shown. Timing constraints can delay a switch.</p>':''}`;
@@ -781,7 +911,7 @@ window.Planner=(()=>{
       ${row('Decision clock',num(env.duration_s)+' s per episode · every '+num(env.decision_s??3)+' s','environment.decision_s')}
       ${row('Controller',algo.name.toUpperCase()+' · '+(env.observation_profile?'Custom inputs':inputName(algo.inputs??'raw')),'algorithm.name')}
       ${row('Reward',reward,env.interval_reward?'environment.interval_reward.objective':'environment.reward')}
-      ${row('Alternatives',d.comparison.values.length?factors[d.comparison.path]+' · '+d.comparison.values.join(', '):'Baseline only','comparison.path')}
+      ${row('Alternatives',d.comparison.values.length?factors[d.comparison.path]+' · '+(d.comparison.path===networkPath?d.comparison.values.map(shapeLabel).join(' / '):d.comparison.values.join(', ')):'Baseline only','comparison.path')}
       ${row('Learners and traffic',count(training.policy_seeds.length,'learner')+' · '+count(validation.traffic_seeds.length,'validation draw')+' · '+count(evaluation.traffic_seeds.length,'held-out draw'),'seedPolicy.mode')}
       ${row('Training',count(training.episodes,'episode')+' requested per learner · save every '+num(training.checkpoint_every_episodes),'training.episodes')}
       ${row('Recording',training.recording?(training.recording.profile??'research')+' · '+((training.recording.every_episodes??1)===1?'every episode':'every '+num(training.recording.every_episodes)+' episodes'):'Off','training.recording.profile')}
@@ -794,6 +924,7 @@ window.Planner=(()=>{
       ${s&&window.Portable?`<div class="d-share"><button type="button" id="jumpPortable">Share or import study definition</button>
         <p class="sub">Home → Import definition opens <b>junctionrl-definition.json</b>. Use the other downloads for planning or deployment.</p></div>`:''}
       ${s?recap(d,variants[0].config):''}
+      ${s&&d.comparison.path!==networkPath?networkPlan(variants,result.networks):''}
       ${matrix(d,variants,s,result)}
       </div>
       ${validationWork(result)}
@@ -838,7 +969,9 @@ window.Planner=(()=>{
       'Shared exposure preview unavailable. These counts show requested training and nominal checkpoint boundaries.',
     '', 'Variants',...r.variants.flatMap((v,i)=>{
       const validation=r.exposure?.[i]?.validation;
+      const network=r.networks?.[i];
       return [v.label+' · '+d.comparison.path+' = '+value(at(v.config,d.comparison.path))+' · '+s.rows[i].steps+' decisions per episode',
+        ...(network?['Network architecture · '+networkLabel(network,v.config)+' · '+networkSettings(network)+' · Trainable parameters '+networkCount(network)]:[]),
         ...(validation?['Validation episodes · '+(validation.selected_checkpoint_episodes?.join(', ')||'Unavailable')+
           (validation.omitted_selected_checkpoints_per_learner?' (sample)':'')]:[])];
     }),
@@ -846,5 +979,5 @@ window.Planner=(()=>{
     '', 'Planned learner runs',...s.jobs.map(j=>j.variant+' · learner '+j.seed+' · '+j.episodes+' episodes · '+j.seconds+' s'),
     '',...r.warnings.map(w=>'Note · '+w.message)].join('\n');
   }
-  return {fields,matrix,status,workload,changes,review,reviewedControls,evaluationPreview,evaluationProtocol,refreshValidationPreview,bindValidationPages,updateSeeds,seedNames,referenceName,report,num,definitionImport};
+  return {networkLabel,checkNetworkShapes,shapeKey,networkCount,networkSettings,fields,matrix,status,workload,changes,review,reviewedControls,evaluationPreview,evaluationProtocol,refreshValidationPreview,bindValidationPages,updateSeeds,seedNames,referenceName,report,num,definitionImport};
 })();

@@ -5,6 +5,12 @@ review and export locally without Docker or a registry. For cloud execution,
 an operator builds the CPU worker once and shares its immutable reference
 with authorised users. JunctionRL does not publish an official worker image.
 
+Use a worker built from the release recorded in `plan.json`. For a new
+0.6.5 plan, record the full 0.6.5 commit and build a matching image.
+Keep the earlier digest and journal for existing attempts. Changing
+hidden widths alone requires a new plan and review, but you can reuse
+a verified image when its version, extra and backend still match.
+
 ## Build from a release
 
 Local offline tests used simulated Docker responses. See the release
@@ -52,7 +58,7 @@ Run this setup once and then choose **one** source route.
 ```bash
 set -euo pipefail
 umask 077
-version=0.6.4
+version=0.6.5
 evidence=$(mktemp -d)
 printf 'Private evidence: %s\n' "$evidence"
 mkdir "$evidence/source"
@@ -60,8 +66,8 @@ mkdir "$evidence/source"
 
 ### Release archive without Git
 
-From the [official release](https://github.com/ACabrejas/JunctionRL/releases/tag/v0.6.4)
-download the named `junctionrl-0.6.4.tar.gz` asset and `SHA256SUMS` to
+From the [official release](https://github.com/ACabrejas/JunctionRL/releases/tag/v0.6.5)
+download the named `junctionrl-0.6.5.tar.gz` asset and `SHA256SUMS` to
 the current directory. Skip GitHub's automatically generated source archives.
 Follow the tag's commit link and copy the full 40-character commit SHA.
 For annotated tags use the commit the tag resolves to. The archive checksum

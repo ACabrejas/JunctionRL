@@ -34,10 +34,13 @@ def model_digest(checkpoint):
     return digest.hexdigest()
 
 
-def verified_model_digest(checkpoint):
+def verified_model_digest(checkpoint, *, config=None):
     """Legacy checkpoints can be fingerprinted but have no original digest to compare."""
     digest = model_digest(checkpoint)
     state = read_json(checkpoint / "state.json")
+    if config is not None:
+        from .architecture import check_checkpoint_architecture
+        check_checkpoint_architecture(config, state)
     if "model_sha256" in state and digest != state["model_sha256"]:
         raise ValueError(f"Model changed since checkpoint publication: {checkpoint.name}")
     return digest
@@ -314,4 +317,6 @@ def select_checkpoint(run, config, seed=None, checkpoint='latest'):
         path = directory / "checkpoints" / name
     if path is None or not (path / "model.zip").is_file():
         raise ValueError(f"No model checkpoint {checkpoint!r} for policy seed {seed}.")
+    if (path / "state.json").is_file():
+        verified_model_digest(path, config=config)
     return path, seed

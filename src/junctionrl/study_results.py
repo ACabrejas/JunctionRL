@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from statistics import mean
 
+from .experiments.architecture import check_checkpoint_architecture
 from .experiments.config import load_config, reference_controls
 from .experiments.receipts import verify_report
 from .experiments.storage import (
@@ -107,10 +108,31 @@ def _evaluation(root, config):
     from .experiments.reporting import validate_contrasts
 
     validate_contrasts(evaluation, report)
-    exposure = [dict(policySeed=p["policy_seed"], checkpoint=p["checkpoint"],
-                     episodes=p["completed_episodes"], decisions=p["decisions"]) for p in policies]
+    exposure = []
+    for p in policies:
+        elapsed = p.get("training_elapsed_s")
+        if elapsed is not None and (type(elapsed) not in (float, int) or not isfinite(elapsed) or elapsed < 0):
+            raise ValueError("Invalid reported training elapsed time")
+        exposure.append(dict(policySeed=p["policy_seed"], checkpoint=p["checkpoint"],
+                             episodes=p["completed_episodes"], decisions=p["decisions"],
+                             trainingElapsedSeconds=elapsed))
     checkpoint_validation = _checkpoint_validation(root, config, validation, report, exposure)
     return evaluation["pairs"], exposure, checkpoint_validation
+
+
+def _return_samples(history):
+    """Bound unsmoothed samples for clients. Older checkpoints can lack returns."""
+    count = min(100, len(history))
+    samples = []
+    for i in range(count):
+        index = i * (len(history) - 1) // max(1, count - 1)
+        row = history[index]
+        value = row.get("return")
+        if (row.get("episode") != index + 1 or type(value) not in (float, int)
+                or not isfinite(value)):
+            return []
+        samples.append(dict(episode=index + 1, value=value))
+    return samples
 
 
 def _checkpoint_validation(root, config, validation, report, exposure):
@@ -133,6 +155,12 @@ def _checkpoint_validation(root, config, validation, report, exposure):
                     or state["completed_episodes"] != learner["episodes"]
                     or state["decisions"] != learner["decisions"]):
                 raise ValueError("Final checkpoint differs from reported learner exposure")
+            check_checkpoint_architecture(config, state)
+            elapsed = learner.get("trainingElapsedSeconds")
+            if elapsed is not None and state.get("training_elapsed_s") != elapsed:
+                raise ValueError("Training elapsed time differs from the committed checkpoint")
+            if samples := _return_samples(state.get("episodes", [])):
+                learner["trainingReturns"] = samples
             seed = learner["policySeed"]
             retained[seed], committed_decisions[seed] = {}, {}
             for path, episodes, decisions in retained_checkpoints(final):
@@ -270,7 +298,11 @@ def results(job_dir: Path, job: dict, metrics: list[str]) -> dict:
     folder = job_dir.resolve()
     if folder.name != job["id"] or job["target"] != "local" or job["total"] < 1:
         raise ValueError("Expected the matching local job directory")
-    variants, match = [], {}
+    from .experiments.network_preview import network_preview
+    from .study_network import matched
+
+    variants, match, configs = [], {}, []
+    networks = [None] * job["total"]
     for index in range(1, job["total"] + 1):
         variant = dict(variant=index, verified=False, exclusion=None)
         variants.append(variant)
@@ -280,6 +312,8 @@ def results(job_dir: Path, job: dict, metrics: list[str]) -> dict:
             variant.update(attemptId=attempt, citations=citations, training=exposure,
                            checkpointValidation=checkpoint_validation)
             match[index] = _measure(variant, config, pairs, metrics)
+            networks[index - 1] = network_preview(config)
+            configs.append(config)
             variant["verified"] = True
             if checkpoint_validation["status"] == "invalid":
                 variant["exclusion"] = checkpoint_validation["reason"]
@@ -326,6 +360,13 @@ def results(job_dir: Path, job: dict, metrics: list[str]) -> dict:
                 differences[metric] = _summary([right_value - left_value
                                                 for left_value, right_value in zip(x, y, strict=True)])
             comparisons.append(dict(left=left, right=right, differences=differences))
+    architecture_match = (complete and len(comparisons) == len(variants) * (len(variants) - 1) // 2
+                          and all(n["exact"] for n in networks) and matched(configs))
+    if architecture_match:
+        limitations.append("Only hidden widths varied. Matched seeds do not imply identical initial weights.")
+        if len(configs[0]["training"]["policy_seeds"]) == 1:
+            limitations.append("One learner per shape. Differences are descriptive only.")
     return dict(schemaVersion=1, jobId=job["id"], attemptId=job["attemptId"], state=job["state"],
+                networks=networks, matchedArchitectures=architecture_match,
                 units={m: METRICS[m] for m in metrics}, complete=complete, variants=variants,
                 comparisons=comparisons, limitations=limitations)

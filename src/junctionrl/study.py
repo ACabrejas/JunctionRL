@@ -18,6 +18,15 @@ def discover():
     from .study_catalog import discover as catalog
 
     result = catalog()
+    from .experiments.architecture import architecture_capabilities
+
+    result["networkCapabilities"] = architecture_capabilities()
+    result["networkArchitectures"] = {
+        "example": [[32, 32], [64, 64], [128, 128], [128, 64, 32]],
+        "description": "Supply one config without net_arch and two to six distinct shapes including "
+                       "the baseline. Only hidden widths change. Set activation_fn in policy_kwargs "
+                       "once for all shapes. Equal seeds do not give different shapes identical weights.",
+    }
     result["observationProfile"] = {
         "configField": "environment.observation_profile", "version": 1, "kind": "junction",
         "encoding": "raw", "requiredFields": ["remaining_time"], "fieldUnits": FIELD_UNITS.copy(),
@@ -147,7 +156,7 @@ def _preview_plan(workspace, request):
     from .experiments.worker_limits import check_worker_limit
 
     required = {"schemaVersion", "target", "configs", "metrics"}
-    optional = {"question", "workers", "sourceStudyId", "seedPolicy"}
+    optional = {"question", "workers", "sourceStudyId", "seedPolicy", "networkArchitectures"}
     if not isinstance(request, dict) or not required <= set(request) <= required | optional:
         raise ValueError("Unknown local study request fields or missing required fields.")
     if type(request["schemaVersion"]) is not int or request["schemaVersion"] != 1 or request["target"] != "local":
@@ -168,6 +177,10 @@ def _preview_plan(workspace, request):
     learners = episodes = seconds = recording = 0
     uncapped_recording = False
     drafts = request["configs"]
+    if "networkArchitectures" in request:
+        from .study_network import expand
+
+        drafts = expand(drafts, request["networkArchitectures"])
     if "seedPolicy" in request:
         from .experiments.seeds import resolve_seeds
 
@@ -209,6 +222,11 @@ def _preview_plan(workspace, request):
     if recording > MAX_GLOBAL_BYTES:
         raise ValueError("Combined per-learner recording allowances exceed 100 GB. Reduce byte_limit.")
     configs = [v["config"] for v in variants]
+    if "networkArchitectures" in request:
+        from .study_network import matched
+
+        if not matched(configs):
+            raise ValueError("Choose distinct effective network shapes for the same supported policy.")
     identity = dict(format="junctionrl.workbench.definition", version=1, packageVersion=catalog["version"])
     digest = sha256(execution.canonical(dict(identity, configs=configs)).encode()).hexdigest()
     definition = dict(identity, definitionId=digest, variants=variants, seedMode="explicit", execution="planning-only")
@@ -249,7 +267,12 @@ def _with_exposure(plan):
     except (ValueError, OSError) as error:
         storage = {"ready": False, "reason": str(error)}
     configs = [v["config"] for v in plan["definition"]["variants"]]
+    from .experiments.network_preview import network_preview
+    from .study_network import matched
+
+    networks = [network_preview(c) for c in configs]
     return dict(plan, storage=storage, exposure=[exposure(c) for c in configs],
+                networks=networks, matchedArchitectures=all(n["exact"] for n in networks) and matched(configs),
                 observationControls=[execution.observation_review(c) for c in configs],
                 rewardControls=[execution.reward_review(c) for c in configs],
                 referenceControls=[reference_controls(c) for c in configs])

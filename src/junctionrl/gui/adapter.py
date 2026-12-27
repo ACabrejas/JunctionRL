@@ -6,13 +6,15 @@ from dataclasses import asdict
 from functools import lru_cache
 from hashlib import sha256
 from importlib.metadata import version
-from math import gcd
+from math import gcd, isfinite
 from os import scandir
 from pathlib import Path
 
 from junctionrl.dataset import Dataset, _decode, _digest
 from junctionrl.demand import PROFILES
 from junctionrl.experiments.algorithms import capabilities as algorithm_capabilities
+from junctionrl.experiments.architecture import architecture_capabilities, check_checkpoint_architecture
+from junctionrl.experiments.network_preview import network_preview
 from junctionrl.experiments.config import TEMPE_DEMAND, native_rewards, normalize
 from junctionrl.experiments.exposure import batch_warning
 from junctionrl.experiments.storage import manifest, policy_directory, read_json
@@ -91,6 +93,7 @@ def capabilities():
         scenarios=scenarios,
         demands=[*PROFILES, TEMPE_DEMAND],
         demand_rates={name: profile.hourly_rates_by_approach for name, profile in PROFILES.items()},
+        architecture=architecture_capabilities(),
         algorithms={name: info for name, info in algorithm_capabilities().items()
                     if "junction" in info["kinds"]},
         inputs=["traffic_v1", "raw"], rewards=list(descriptions),
@@ -146,6 +149,15 @@ def _split_errors(config):
 
 def _error_path(message, config):
     """Map the pinned package's unstructured validation errors to editable controls."""
+    if "policy_kwargs" in message or "net_arch" in message:
+        path = "algorithm.parameters.policy_kwargs"
+        width = re.search(r"net_arch(\.(?:pi|vf))?\[(\d+)\]", message)
+        if width:
+            return path + ".net_arch" + (width[1] or "") + "." + width[2]
+        for key in ("net_arch", "activation_fn", "ortho_init", "lstm_hidden_size", "n_lstm_layers"):
+            if key in message:
+                return path + "." + key
+        return path
     if "validation.history" in message:
         return "validation.history.every_episodes" if "every_episodes" in message else "validation.history.mode"
     if "observation_profile" in message:
@@ -531,11 +543,14 @@ def _training(directory, run, mode):
     checkpoints = _local(directory / "checkpoints", directory)
     parent = _local(checkpoints / checkpoint, checkpoints)
     path = _local(parent / "state.json", parent)
+    state = _bounded_json(path)
+    if "architecture" in state:
+        config = run["config"]
+        algorithm = {"parameters": {}, **config["algorithm"]}
+        check_checkpoint_architecture(dict(config, algorithm=algorithm), state)
     if mode == "episode":
-        _require(path.is_file(), "Missing checkpoint state")
         run["learner"].update(checkpoint=checkpoint, episodes=n)
         return
-    state = _bounded_json(path)
     _require(n == state["completed_episodes"], "Latest checkpoint episode does not match its history")
     history = state["episodes"]
     _require(isinstance(history, list) and type(state["decisions"]) is int, "Missing episode history")
@@ -544,6 +559,9 @@ def _training(directory, run, mode):
     if mode != "catalog":
         run["training"] = [{**r, **r["traffic_metrics"]} for r in history]
     run["learner"].update(checkpoint=checkpoint, episodes=n, decisions=state["decisions"])
+    elapsed = state.get("training_elapsed_s")
+    if type(elapsed) in (float, int) and elapsed >= 0 and isfinite(elapsed):
+        run["training_elapsed_s"] = elapsed
     run["trainingCount"] = len(history)
     run["latestEpisode"] = history[-1]["episode"] if history else None
     samples = min(30, len(history))
@@ -653,6 +671,11 @@ def _scores(root, run, validation):
 
 def _report(root, run):
     data = _bounded_json(root / "report.json")
+    if "network" in data:
+        from ..experiments.reporting import network_summary
+        _require(json.dumps(data["network"], sort_keys=True) ==
+                 json.dumps(network_summary(run["config"]), sort_keys=True),
+                 "Reported network differs from the run definition. Rebuild the report from this run.")
     _require(data["schema_version"] == 1 and run["final"] and
              data["environment"] == run["config"]["environment"] and
              data["algorithm"] == run["learner"]["algorithm"] and
@@ -716,6 +739,8 @@ def _load(root: Path, mode, selected=0, seed=None):
         run["learner"].update(algorithm=algorithm["name"], seed=chosen)
 
     if read("Run manifest", identify):
+        if mode != "episode":
+            run["network"] = network_preview(run["config"])
         directory = policy_directory(root, run["learner"]["seed"])
         read("Training", _training, directory, run, mode)
         if mode != "episode":
